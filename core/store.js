@@ -452,7 +452,7 @@ export function updateProject(id, patch) {
   const p = getProject(id);
   if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
   const next = { ...p };
-  for (const k of ['name', 'goal', 'ownerAccountId', 'deadline', 'aiQueue']) {
+  for (const k of ['name', 'goal', 'ownerAccountId', 'deadline', 'aiQueue', 'orchestrator', 'orchestratorSessions', 'switchSuggestion', 'autoContinue']) {
     if (patch[k] !== undefined) next[k] = patch[k];
   }
   if (patch.category !== undefined) {
@@ -495,6 +495,15 @@ export function setPrimaryFolder(id, folderPath) {
   const abs = path.resolve(folderPath);
   if (!p.folders.some((f) => f.path === abs)) throw new Error('Thư mục này chưa được gắn vào dự án');
   return updateProject(p.id, { folders: p.folders.map((f) => ({ ...f, primary: f.path === abs })) });
+}
+
+/** Đổi đường dẫn một thư mục (ví dụ khôi phục trên máy mới, thư mục nằm chỗ khác). Giữ nhãn và vai trò chính/phụ. */
+export function replaceProjectFolder(id, oldPath, newPath) {
+  const p = requireProject(id);
+  const from = path.resolve(oldPath);
+  const to = path.resolve(newPath);
+  if (!p.folders.some((f) => f.path === from)) throw new Error('Thư mục cũ không thuộc dự án');
+  return updateProject(p.id, { folders: p.folders.map((f) => (f.path === from ? { ...f, path: to } : f)) });
 }
 
 export function removeProject(id, { skipDisk = false } = {}) {
