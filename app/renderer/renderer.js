@@ -482,6 +482,7 @@ async function filesTab(body, p, force = false) {
     h('p', { class: 'small-text', text: 'Các thư mục trên máy thuộc dự án này. NuaXospt chỉ đọc để thống kê, không sửa hay xoá gì. Gỡ thư mục khỏi dự án cũng không xoá thư mục trên máy.' }),
     h('div', { class: 'row' },
       h('button', { class: 'primary small', onclick: () => addFolderFlow(p) }, '+ Gắn thư mục'),
+      h('button', { class: 'small', title: 'Kéo ảnh, kịch bản, mã nguồn hoặc gói .zip tải từ bản online ghép thẳng vào thư mục dự án', onclick: () => onlineFilesOnlyDialog(p) }, '📦 Gom file / .zip từ AI online'),
       h('button', { class: 'small', onclick: () => filesTab(body, p, true) }, '↻ Quét lại'),
       h('button', { class: 'small', title: 'File lưu trong bộ nhớ dự án của NuaXospt (kịch bản, prompt AI đã lưu…)', onclick: () => R.openFiles(p.id) }, `Bộ nhớ dự án (${p.files} file)`),
       h('button', { class: 'small', onclick: () => safe(() => R.addFiles(p.id)).then((n) => n && toast(`Đã thêm ${n} file vào bộ nhớ dự án`)) }, '+ Thêm file vào bộ nhớ')));

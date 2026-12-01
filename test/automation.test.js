@@ -111,7 +111,8 @@ test('hồ sơ app: phím tắt, web không có app, sửa/thêm/xoá app', asyn
   assert.match(gem, /keystroke "o" using \{command down, shift down\}/);
   assert.equal(apps.guessApp(store.listApps(), 'Claude Code Max'), 'claude-code');
   assert.equal(apps.guessApp(store.listApps(), 'Gemini Ultra'), 'gemini');
-  assert.equal(apps.guessApp(store.listApps(), 'Kimi'), 'other');
+  assert.equal(apps.guessApp(store.listApps(), 'Kimi Moonshot'), 'kimi');
+  assert.equal(apps.guessApp(store.listApps(), 'NovaMind'), 'other');
   // sửa app có sẵn: mọi AI đều bình đẳng, có thể bật cầu nối MCP và đặt lại về mặc định
   const g = store.saveApp('gemini', { label: 'Gemini', appName: 'Gemini', newChatKey: 'Cmd+N', bridge: 'mcp', mcpConfigPath: '~/.gemini/mcp.json' });
   assert.equal(g.newChatKey, 'cmd+n');
@@ -120,18 +121,18 @@ test('hồ sơ app: phím tắt, web không có app, sửa/thêm/xoá app', asyn
   const resetG = store.resetApp('gemini');
   assert.equal(resetG.newChatKey, 'cmd+shift+o');
   assert.equal(resetG.bridge, 'none');
-  // thêm app mới
-  const k = store.saveApp(null, { label: 'Kimi', url: 'https://kimi.com', aliases: 'kimi, moonshot' });
-  assert.equal(k.id, 'kimi');
-  assert.deepEqual(k.aliases, ['kimi', 'moonshot']);
+  // thêm app AI lạ hoàn toàn mới sau này
+  const k = store.saveApp(null, { label: 'NovaMind', appName: 'NovaMind', url: 'https://novamind.ai', aliases: 'novamind, nova' });
+  assert.equal(k.id, 'novamind');
+  assert.deepEqual(k.aliases, ['novamind', 'nova']);
   assert.throws(() => store.saveApp(null, { label: 'X', url: 'http://x.com' }), /https/);
   assert.throws(() => store.saveApp(null, { label: 'X', appName: 'a"b' }), /không hợp lệ/);
   assert.throws(() => store.saveApp(null, { label: 'X', newChatKey: 'bấm chuột' }), /không hợp lệ/);
-  const acc = store.addAccount({ email: 'k@x.com', aiName: 'Kimi', kind: 'kimi' });
-  assert.equal(auto.appNameFor(acc), 'Kimi');
-  assert.throws(() => store.resetApp('kimi'), /Còn tài khoản/);
+  const acc = store.addAccount({ email: 'k@x.com', aiName: 'NovaMind', kind: 'novamind' });
+  assert.equal(auto.appNameFor(acc), 'NovaMind');
+  assert.throws(() => store.resetApp('novamind'), /Còn tài khoản/);
   store.removeAccount(acc.id);
-  assert.equal(store.resetApp('kimi'), null);
+  assert.equal(store.resetApp('novamind'), null);
 });
 
 test('kiểm tra chữ đã vào ô chat trước khi gửi', () => {

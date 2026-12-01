@@ -95,3 +95,63 @@ test('nhân bản dự án: giữ Rule/Skill, đặt lại công việc chưa xo
   assert.equal(store.readProjectFile(dst.id, 'mau.txt'), 'khung kịch bản');
   assert.ok((dst.links || []).includes(src.id), 'tự nối với dự án gốc');
 });
+
+test('rút trích tối đa file từ AI online (code, kịch bản, ảnh, và gói .zip tự giải nén) ghép thẳng vào thư mục dự án mới', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const dlDir = fs.mkdtempSync(path.join(root, 'downloads-'));
+
+  // Giả lập người dùng tải 1 ảnh + 1 gói .zip dự án từ bản AI online về thư mục Downloads
+  const imgFile = path.join(dlDir, 'anh-bia-tap-1.png');
+  fs.writeFileSync(imgFile, 'PNG_DATA');
+
+  const zipStage = fs.mkdtempSync(path.join(root, 'zipstage-'));
+  fs.mkdirSync(path.join(zipStage, 'my-online-export', 'src'), { recursive: true });
+  fs.writeFileSync(path.join(zipStage, 'my-online-export', 'src', 'helper.js'), 'export const ok = true;\n');
+  const zipFile = path.join(dlDir, 'code-export.zip');
+  execFileSync('/usr/bin/zip', ['-qr', zipFile, 'my-online-export'], { cwd: zipStage });
+
+  const recent = importer.scanRecentDownloads({ downloadsDir: dlDir });
+  assert.equal(recent.length, 2);
+  assert.ok(recent.some((x) => x.isZip && x.name === 'code-export.zip'));
+
+  const md = `# Bàn giao: Phim ngắn AI Tập 1
+
+## Mục tiêu
+Sản xuất tập 1 phim ngắn kết hợp web giới thiệu
+
+## Bước tiếp theo
+- Lồng tiếng tập 1
+
+=== FILE: kich-ban/tap-1.md ===
+Cảnh 1: Bình minh trên phố cổ Hà Nội.
+Lời thoại: Xin chào ngày mới!
+=== END FILE ===
+
+### prompts/canh-1.txt
+\`\`\`text
+cinematic sunrise over Hanoi old quarter, 4k
+\`\`\`
+
+\`\`\`tsx src/App.tsx
+export default function App() { return <h1>Phim AI</h1>; }
+\`\`\`
+`;
+
+  const p = importer.importFromMarkdown({
+    text: md,
+    autoCreateWorkdir: true,
+    externalPaths: [imgFile, zipFile],
+    agent: 'Hailuo + Bolt Online',
+  });
+
+  assert.ok(p.workdir && fs.existsSync(p.workdir), 'phải tự tạo thư mục dự án mới trên máy');
+  assert.equal(p.extractedCount, 3, 'tách đủ cả 3 file từ nội dung AI xuất ra');
+  assert.equal(p.importedCount, 2, 'ghép đủ ảnh và file giải nén từ gói .zip');
+
+  assert.match(fs.readFileSync(path.join(p.workdir, 'kich-ban/tap-1.md'), 'utf8'), /Bình minh trên phố cổ/);
+  assert.match(fs.readFileSync(path.join(p.workdir, 'prompts/canh-1.txt'), 'utf8'), /cinematic sunrise/);
+  assert.match(fs.readFileSync(path.join(p.workdir, 'src/App.tsx'), 'utf8'), /Phim AI/);
+  assert.equal(fs.readFileSync(path.join(p.workdir, 'anh-bia-tap-1.png'), 'utf8'), 'PNG_DATA');
+  assert.match(fs.readFileSync(path.join(p.workdir, 'src/helper.js'), 'utf8'), /ok = true/);
+  assert.ok(fs.existsSync(path.join(p.workdir, '.nuaxospt', 'TIEN-DO.md')), 'đồng bộ luôn file tiến độ trong thư mục mới');
+});

@@ -61,12 +61,29 @@ export const BUILTIN_APPS = {
     mcpConfigPath: '~/.gemini/settings.json', mcpKey: 'mcpServers',
     limitHint: '',
   },
+  vscode: {
+    label: 'VS Code (Copilot / Cline)', appName: 'Visual Studio Code', url: 'https://vscode.dev', bridge: 'mcp',
+    newChatKey: '', sendKey: 'enter', openDelay: 1.5, aliases: ['vscode', 'vs code', 'cline', 'roo code'],
+    mcpConfigPath: '~/Library/Application Support/Code/User/mcp.json', mcpKey: 'servers',
+    limitHint: '',
+  },
+  zed: {
+    label: 'Zed AI', appName: 'Zed', url: 'https://zed.dev', bridge: 'mcp',
+    newChatKey: '', sendKey: 'enter', openDelay: 1.2, aliases: ['zed'],
+    mcpConfigPath: '~/.config/zed/settings.json', mcpKey: 'context_servers',
+    limitHint: '',
+  },
+  trae: {
+    label: 'Trae IDE', appName: 'Trae', url: 'https://www.trae.ai', bridge: 'mcp',
+    newChatKey: 'cmd+l', sendKey: 'enter', openDelay: 1.5, aliases: ['trae'],
+    limitHint: '',
+  },
   copilot: {
     label: 'Microsoft Copilot', appName: 'Copilot', url: 'https://copilot.microsoft.com', bridge: 'none',
-    newChatKey: '', sendKey: 'enter', openDelay: 1.5, aliases: ['copilot'], limitHint: '',
+    newChatKey: '', sendKey: 'enter', openDelay: 1.5, aliases: ['copilot', 'bing'], limitHint: '',
   },
   grok: {
-    label: 'Grok', appName: 'Grok', url: 'https://grok.com', bridge: 'none',
+    label: 'Grok (xAI)', appName: 'Grok', url: 'https://grok.com', bridge: 'none',
     newChatKey: '', sendKey: 'enter', openDelay: 1.5, aliases: ['grok', 'xai'], limitHint: '',
   },
   perplexity: {
@@ -77,6 +94,22 @@ export const BUILTIN_APPS = {
     label: 'DeepSeek', appName: '', url: 'https://chat.deepseek.com', bridge: 'none',
     newChatKey: '', sendKey: 'enter', openDelay: 3, aliases: ['deepseek'], limitHint: '',
   },
+  qwen: {
+    label: 'Qwen Chat (Alibaba)', appName: '', url: 'https://chat.qwen.ai', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['qwen', 'tongyi'], limitHint: '',
+  },
+  kimi: {
+    label: 'Kimi (Moonshot)', appName: 'Kimi', url: 'https://www.kimi.com', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['kimi', 'moonshot'], limitHint: '',
+  },
+  manus: {
+    label: 'Manus AI', appName: 'Manus', url: 'https://manus.im', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['manus'], limitHint: '',
+  },
+  notebooklm: {
+    label: 'Google NotebookLM', appName: '', url: 'https://notebooklm.google.com', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['notebooklm', 'notebook lm'], limitHint: '',
+  },
   mistral: {
     label: 'Mistral Le Chat', appName: '', url: 'https://chat.mistral.ai/chat', bridge: 'none',
     newChatKey: '', sendKey: 'enter', openDelay: 3, aliases: ['mistral', 'le chat'], limitHint: '',
@@ -84,6 +117,50 @@ export const BUILTIN_APPS = {
   poe: {
     label: 'Poe', appName: 'Poe', url: 'https://poe.com', bridge: 'none',
     newChatKey: '', sendKey: 'enter', openDelay: 1.5, aliases: ['poe'], limitHint: '',
+  },
+  bolt: {
+    label: 'Bolt.new', appName: '', url: 'https://bolt.new', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['bolt', 'bolt.new'], limitHint: '',
+  },
+  lovable: {
+    label: 'Lovable', appName: '', url: 'https://lovable.dev', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['lovable'], limitHint: '',
+  },
+  v0: {
+    label: 'v0 (Vercel)', appName: '', url: 'https://v0.dev', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['v0', 'vercel v0'], limitHint: '',
+  },
+  replit: {
+    label: 'Replit Agent', appName: 'Replit', url: 'https://replit.com', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['replit'], limitHint: '',
+  },
+  midjourney: {
+    label: 'Midjourney', appName: '', url: 'https://www.midjourney.com', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['midjourney', 'mj'], limitHint: '',
+  },
+  kling: {
+    label: 'Kling AI', appName: '', url: 'https://klingai.com', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['kling'], limitHint: '',
+  },
+  sora: {
+    label: 'Sora (OpenAI)', appName: '', url: 'https://sora.com', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['sora'], limitHint: '',
+  },
+  runway: {
+    label: 'Runway', appName: '', url: 'https://app.runwayml.com', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['runway'], limitHint: '',
+  },
+  heygen: {
+    label: 'HeyGen', appName: '', url: 'https://app.heygen.com', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['heygen'], limitHint: '',
+  },
+  elevenlabs: {
+    label: 'ElevenLabs', appName: '', url: 'https://elevenlabs.io/app', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['elevenlabs'], limitHint: '',
+  },
+  suno: {
+    label: 'Suno AI', appName: '', url: 'https://suno.com', bridge: 'none',
+    newChatKey: '', sendKey: 'enter', openDelay: 2.5, aliases: ['suno'], limitHint: '',
   },
   other: {
     label: 'AI khác', appName: '', url: '', bridge: 'none', newChatKey: '', sendKey: 'enter', openDelay: 1.5, aliases: [], limitHint: '',

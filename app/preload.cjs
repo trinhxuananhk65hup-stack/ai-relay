@@ -21,6 +21,7 @@ const names = [
   'importChatPrompt', 'sendImportPromptToApp', 'importFromMarkdown', 'discoverLocalSessions', 'importLocalSession', 'importFromFolder', 'cloneProject', 'setAccountTokenState',
   'listApiKeys', 'saveApiKey', 'setApiKeyState', 'setDefaultApiKey', 'removeApiKey', 'copyApiKey', 'revealApiKey',
   'syncProjectFolder', 'openWorkdirProgress',
+  'defaultWorkspaceRoot', 'pickImportFiles', 'scanRecentDownloads', 'ingestProjectFiles',
 ];
 
 const api = {};

@@ -438,6 +438,10 @@ export function createServer() {
         triedFailed: strList,
         decisions: strList,
         files: strList,
+        extracted_files: z
+          .array(z.object({ path: z.string(), content: z.string() }))
+          .optional()
+          .describe('Danh sách TOÀN BỘ file giá trị rút trích từ cuộc trò chuyện/Artifacts/Canvas (code, kịch bản, lời thoại, prompt, phụ đề .srt, cấu hình…) để ghi thẳng vào thư mục dự án trên máy'),
         notes: z.string().optional(),
         summary: z.string().optional(),
       },
@@ -448,6 +452,7 @@ export function createServer() {
         name: a.name || '',
         goal: a.goal || '',
         workdir: a.workdir || null,
+        autoCreateWorkdir: !!(a.extracted_files && a.extracted_files.length),
         category: a.category || 'other',
         agent: a.agent || 'AI',
         done: a.done || [],
@@ -456,10 +461,11 @@ export function createServer() {
         triedFailed: a.triedFailed || [],
         decisions: a.decisions || [],
         files: a.files || [],
+        extractedFiles: a.extracted_files || [],
         notes: a.notes || '',
         summary: a.summary || '',
       });
-      return ok(`Đã nhập vào NuaXospt: dự án "${p.name}" (id: ${p.id}) tại ${p.dir}.`);
+      return ok(`Đã nhập vào NuaXospt: dự án "${p.name}" (id: ${p.id})${p.workdir ? ` · thư mục dự án: ${p.workdir}` : ''}${p.extractedCount ? ` · đã ghi ${p.extractedCount} file` : ''}.`);
     }),
   );
 

@@ -1072,10 +1072,11 @@ const handlers = {
     return shell.openPath(abs);
   },
   // ---------- Nhập từ chat AI / thư mục & Nhân bản dự án ----------
-  importChatPrompt: ({ mode, targetProjectId, newName }) => {
+  defaultWorkspaceRoot: () => importer.defaultWorkspaceRoot(),
+  importChatPrompt: ({ mode, targetProjectId, newName, copy = false }) => {
     const targetProject = targetProjectId ? store.getProject(targetProjectId) : null;
     const text = importer.importChatPrompt({ mode, targetProject, newName });
-    clipboard.writeText(text);
+    if (copy) clipboard.writeText(text);
     return text;
   },
   sendImportPromptToApp: async ({ appId, text }) => {
@@ -1086,7 +1087,21 @@ const handlers = {
   importFromMarkdown: (args) => {
     const p = importer.importFromMarkdown(args);
     changed();
-    return projectView(p);
+    return { ...projectView(p), extractedCount: p.extractedCount || 0, importedCount: p.importedCount || 0 };
+  },
+  pickImportFiles: async () => {
+    const opts = {
+      title: 'Chọn các file hoặc gói .zip tải từ AI online (ảnh, kịch bản, code, zip…)',
+      properties: ['openFile', 'multiSelections'],
+    };
+    const r = await (winAlive() ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts));
+    return r.canceled ? [] : r.filePaths;
+  },
+  scanRecentDownloads: () => importer.scanRecentDownloads({ limit: 25, maxAgeHours: 72 }),
+  ingestProjectFiles: ({ id, paths, autoCreateWorkdir = true, parentDir = null }) => {
+    const r = importer.ingestExternalFiles(id, paths, { autoCreateWorkdir, parentDir });
+    changed();
+    return r;
   },
   discoverLocalSessions: () => importer.discoverLocalSessions({ limit: 15 }),
   importLocalSession: (args) => {

@@ -1046,21 +1046,172 @@ function historyAndDocsTab(body, p) {
   else docsTab(inner, p);
 }
 
-// ---------- 📥 Nhập dự án siêu gọn (không thuật ngữ kỹ thuật) ----------
+// ---------- 📥 Đưa dự án & toàn bộ file từ MỌI nguồn AI (Online / Desktop / AI mới bất kỳ) về NuaXospt ----------
+function previewExtractedFileNames(text) {
+  const src = String(text || '');
+  const found = new Set();
+  const markerRe = /^===\s*FILE:\s*([^\n=]+?)\s*===/gim;
+  let m;
+  while ((m = markerRe.exec(src)) !== null) {
+    const p = m[1].trim().replace(/^[`"']+|[`"':]+$/g, '');
+    if (p) found.add(p);
+  }
+  const simpleFenceRe = /```([^\n`]*)\r?\n[\s\S]*?```/g;
+  const validExt = /^(?:[\w.-]+\/)*[\w.-]+\.[a-z0-9]{1,10}$/i;
+  while ((m = simpleFenceRe.exec(src)) !== null) {
+    const info = String(m[1] || '').trim();
+    const tok = info.split(/[\s:]+/).find((t) => validExt.test(t));
+    if (tok) {
+      found.add(tok);
+      continue;
+    }
+    const prevLine = (src.slice(0, m.index).trimEnd().split(/\r?\n/).pop() || '')
+      .replace(/^(?:#{1,6}|\*+|[-•]|\d+[.)])\s*/, '')
+      .replace(/^(?:File|Tệp|Đường dẫn|Path)\s*:\s*/i, '')
+      .replace(/[*`:]+$/g, '')
+      .replace(/^[*`]+/g, '')
+      .trim();
+    if (validExt.test(prevLine)) found.add(prevLine);
+  }
+  return [...found];
+}
+
+function buildOnlineFilesCollector(selectedPaths) {
+  const listEl = h('div', { class: 'chips', style: 'margin-top:6px' });
+  const dlBox = h('div', { style: 'margin-top:6px' });
+
+  const redrawSelected = () => {
+    const arr = [...selectedPaths];
+    if (!arr.length) {
+      fill(listEl);
+      return;
+    }
+    fill(listEl, arr.map((fp) => {
+      const base = fp.split(/[\\/]/).pop();
+      const isZip = base.toLowerCase().endsWith('.zip');
+      return h('span', { class: 'badge ok', title: fp },
+        `${isZip ? '📦 (tự giải nén) ' : '📎 '}${base} `,
+        h('button', {
+          class: 'link',
+          style: 'padding:0 2px',
+          onclick: () => { selectedPaths.delete(fp); redrawSelected(); },
+        }, '×'));
+    }));
+  };
+
+  const dz = h('div', { class: 'dropzone' },
+    h('p', {},
+      h('b', { text: '📦 Gom file từ bản Online vào thư mục dự án: ' }),
+      'kéo-thả vào đây ảnh, video, file kịch bản, mã nguồn hoặc gói ',
+      h('code', { text: '.zip' }),
+      ' tải từ AI online (gói .zip sẽ tự giải nén sạch vào thư mục dự án).'),
+    h('div', { class: 'row' },
+      h('button', {
+        type: 'button',
+        class: 'small',
+        onclick: async () => {
+          const picked = await safe(() => R.pickImportFiles());
+          for (const f of picked || []) selectedPaths.add(f);
+          redrawSelected();
+        },
+      }, '📎 Chọn file / gói .zip…'),
+      h('button', {
+        type: 'button',
+        class: 'small',
+        onclick: async () => {
+          const recent = await safe(() => R.scanRecentDownloads());
+          if (!recent?.length) {
+            fill(dlBox, h('p', { class: 'muted small-text', text: 'Không thấy file mới tải trong thư mục Downloads 72 giờ qua.' }));
+            return;
+          }
+          fill(dlBox,
+            h('div', { class: 'muted small-text', style: 'margin-bottom:4px', text: 'Chọn nhanh các file bạn vừa bấm tải về trong Downloads:' }),
+            h('ul', { class: 'plain small-text', style: 'max-height:140px;overflow-y:auto' }, recent.slice(0, 15).map((item) => {
+              const chk = h('input', {
+                type: 'checkbox',
+                checked: selectedPaths.has(item.path),
+                onchange: (e) => {
+                  if (e.target.checked) selectedPaths.add(item.path);
+                  else selectedPaths.delete(item.path);
+                  redrawSelected();
+                },
+              });
+              return h('li', {}, h('label', { class: 'inline check' },
+                chk,
+                ` ${item.isZip ? '📦 ' : '📄 '}${item.name}`,
+                h('span', { class: 'muted', text: ` · ${ago(item.mtime)}` })));
+            })));
+        },
+      }, '📥 Quét file vừa tải (Downloads)')),
+    listEl,
+    dlBox);
+
+  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('drop'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('drop'));
+  dz.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dz.classList.remove('drop');
+    for (const file of e.dataTransfer?.files || []) {
+      const fp = R.pathForFile(file);
+      if (fp) selectedPaths.add(fp);
+    }
+    redrawSelected();
+  });
+
+  return dz;
+}
+
+async function onlineFilesOnlyDialog(project) {
+  const selectedPaths = new Set();
+  const collector = buildOnlineFilesCollector(selectedPaths);
+  openModal(`📦 Gom file / .zip từ AI online vào "${project.name}"`, [
+    h('p', { class: 'muted small-text', text: project.workdir
+      ? `Mọi file và gói .zip chọn bên dưới sẽ được giải nén / chép thẳng vào thư mục dự án: ${project.workdir}`
+      : 'Dự án chưa có thư mục — NuaXospt sẽ tự tạo thư mục dự án mới để chứa toàn bộ file.' }),
+    collector,
+  ], [
+    h('button', { onclick: closeModal }, 'Huỷ'),
+    h('button', { class: 'primary', onclick: async () => {
+      if (!selectedPaths.size) return toast('Hãy chọn hoặc kéo vào ít nhất 1 file / gói .zip', true);
+      const r = await safe(() => R.ingestProjectFiles({ id: project.id, paths: [...selectedPaths], autoCreateWorkdir: true }));
+      if (r) {
+        toast(`Đã ghép ${r.imported.length} file vào ${r.workdir}`);
+        folderCache = { id: null };
+        closeModal();
+        refresh(true);
+      }
+    } }, '✓ Ghép vào thư mục dự án'),
+  ]);
+}
+
 async function importDialog(defaultTargetProjectId = null) {
-  // Ưu tiên liệt kê các loại AI mà người dùng đang có tài khoản, sau đó tới các AI phổ biến.
-  const usedKinds = [...new Set((S.accounts || []).map((a) => a.kind).filter((k) => S.kinds[k]))];
-  const fallbackKinds = ['antigravity', 'claude-desktop', 'chatgpt', 'gemini'].filter((k) => S.kinds[k] && !usedKinds.includes(k));
-  const appChoices = [...usedKinds, ...fallbackKinds];
-  let picked = appChoices[0] || 'paste'; // id app AI, hoặc 'folder'
+  const wsRoot = (await safe(() => R.defaultWorkspaceRoot())) || '~/NuaXospt/workspace';
+  const allApps = Object.values(S.kinds).filter((k) => k.id !== 'other');
+  const usedKinds = [...new Set((S.accounts || []).map((a) => a.kind).filter((k) => S.kinds[k] && k !== 'other'))];
+  const quickDefaults = ['claude-desktop', 'antigravity', 'chatgpt', 'gemini', 'cursor', 'deepseek', 'kimi', 'bolt'];
+  const quickKinds = [...usedKinds, ...quickDefaults.filter((k) => S.kinds[k] && !usedKinds.includes(k))].slice(0, 6);
+
+  let picked = quickKinds[0] || allApps[0]?.id || 'chatgpt'; // id app AI, 'custom-once', hoặc 'folder'
+  let customSourceName = '';
+  const selectedExternalPaths = new Set();
 
   const targetSel = h('select', {},
     h('option', { value: '' }, '➕ Tạo thành dự án mới'),
-    S.projects.map((p) => h('option', { value: p.id, selected: p.id === defaultTargetProjectId }, `Cập nhật vào dự án: ${p.name}`)));
+    S.projects.map((p) => h('option', { value: p.id, selected: p.id === defaultTargetProjectId }, `Ghép vào dự án đang có: ${p.name}`)));
   const newName = h('input', { type: 'text', placeholder: 'Để trống = tự đặt tên theo nội dung' });
   const nameWrap = h('div', {}, h('label', {}, 'Tên dự án mới (không bắt buộc)'), newName);
 
-  const pickerBar = h('div', { class: 'chips', style: 'margin:8px 0 10px' });
+  const workdirInp = h('input', {
+    type: 'text',
+    placeholder: `Để trống = tự tạo thư mục mới trong ${wsRoot}/<tên-dự-án>`,
+  });
+  const folderRow = h('div', { style: 'margin-top:8px' },
+    h('label', {}, 'Thư mục dự án trên máy ', h('span', { class: 'hint', text: '(nơi chứa toàn bộ code, kịch bản, ảnh, .zip rút trích về)' })),
+    h('div', { class: 'inline' },
+      workdirInp,
+      h('button', { type: 'button', class: 'small', onclick: async () => { const d = await safe(() => R.pickFolder()); if (d) workdirInp.value = d; } }, '📁 Chọn thư mục…')));
+
+  const pickerBar = h('div', { class: 'chips', style: 'margin:6px 0 8px' });
   const contentBox = h('div', { class: 'tab-body' });
 
   const hasWorkingBridge = (kind) => {
@@ -1070,17 +1221,123 @@ async function importDialog(defaultTargetProjectId = null) {
     return st ? !!st.installed : ap.bridge === 'mcp';
   };
 
+  const renderPasteAndFilesPanel = async (sourceLabel, appObj = null) => {
+    const targetProjectId = targetSel.value || null;
+    const prompt = await safe(() => R.importChatPrompt({ mode: 'paste', targetProjectId, newName: newName.value.trim(), copy: false }));
+    const pasted = h('textarea', {
+      placeholder: `Dán câu trả lời từ ${sourceLabel} (hoặc copy thẳng nội dung kịch bản / code / cuộc trò chuyện) vào đây…`,
+    });
+    pasted.style.minHeight = '115px';
+    const detectedInfo = h('div', { class: 'small-text ok-text hidden', style: 'margin-top:4px' });
+    pasted.addEventListener('input', () => {
+      const files = previewExtractedFileNames(pasted.value);
+      if (files.length) {
+        detectedInfo.classList.remove('hidden');
+        detectedInfo.textContent = `✓ Phát hiện ${files.length} file sẽ tự tách thẳng vào thư mục dự án: ${files.slice(0, 6).join(', ')}${files.length > 6 ? '…' : ''}`;
+      } else {
+        detectedInfo.classList.add('hidden');
+      }
+    });
+
+    const customNameInp = picked === 'custom-once' ? h('input', {
+      type: 'text',
+      value: customSourceName,
+      placeholder: 'Nhập tên công cụ AI (VD: Hailuo,genspark, Minimax, Devin, Coze…)',
+      oninput: (e) => { customSourceName = e.target.value; },
+    }) : null;
+
+    const collector = buildOnlineFilesCollector(selectedExternalPaths);
+
+    return h('div', { class: 'panel' },
+      customNameInp ? h('div', { style: 'margin-bottom:8px' }, h('label', {}, 'Tên nguồn AI mới / lạ'), customNameInp) : null,
+      h('div', { class: 'row small-text', style: 'justify-content:space-between' },
+        h('span', {}, h('b', { text: 'Bước 1: ' }), `Lấy tóm tắt + toàn bộ file chữ (code, kịch bản, prompt…) từ ${sourceLabel}`),
+        h('div', { class: 'row' },
+          appObj && (appObj.appName || appObj.url) ? h('button', {
+            type: 'button',
+            class: 'small',
+            onclick: async () => {
+              const r = await safe(() => R.sendImportPromptToApp({ appId: appObj.id, text: prompt }));
+              if (r?.ok) toast(`Đã gửi yêu cầu xuất dự án + file sang ${appObj.label}. Copy câu trả lời dán vào ô bên dưới nhé!`);
+              else toast('Đã sao chép câu lệnh — hãy mở chat AI online và dán Cmd+V.');
+            },
+          }, `💬 Gửi sang ${appObj.label}`) : null,
+          h('button', {
+            type: 'button',
+            class: 'small',
+            onclick: () => R.copy(prompt || '').then(() => toast('Đã sao chép câu lệnh lấy dự án & toàn bộ file — dán Cmd+V vào chat AI đang mở!')),
+          }, '📋 Chép câu lệnh lấy toàn bộ file'))),
+      h('div', { style: 'margin-top:6px' }, pasted, detectedInfo),
+      collector,
+      h('div', { class: 'row', style: 'margin-top:10px' },
+        h('button', {
+          type: 'button',
+          class: 'primary',
+          onclick: async () => {
+            const agentLabel = picked === 'custom-once' ? (customSourceName.trim() || 'AI khác') : sourceLabel;
+            const p = await safe(() => R.importFromMarkdown({
+              text: pasted.value,
+              targetProject: targetSel.value || null,
+              name: newName.value.trim(),
+              workdir: workdirInp.value.trim() || null,
+              autoCreateWorkdir: true,
+              externalPaths: [...selectedExternalPaths],
+              agent: agentLabel,
+            }));
+            if (p) {
+              const totalFiles = (p.extractedCount || 0) + (p.importedCount || 0);
+              toast(totalFiles
+                ? `Đã lưu dự án & ghép ${totalFiles} file vào thư mục ${p.workdir}`
+                : 'Đã lưu dự án vào NuaXospt');
+              closeModal();
+              go({ name: 'project', id: p.id, tab: 'overview' });
+            }
+          },
+        }, '✓ Tạo dự án & Ghép toàn bộ file vào thư mục')));
+  };
+
   const renderBody = async () => {
-    nameWrap.classList.toggle('hidden', !!targetSel.value);
+    const isExisting = !!targetSel.value;
+    nameWrap.classList.toggle('hidden', isExisting);
+    folderRow.classList.toggle('hidden', picked === 'folder');
+
+    const moreSel = h('select', {
+      class: 'small-select',
+      onchange: (e) => {
+        if (!e.target.value) return;
+        if (e.target.value === '__add_app__') {
+          closeModal();
+          appDialog(null, { defaultBridge: 'none' });
+          return;
+        }
+        picked = e.target.value;
+        renderBody();
+      },
+    },
+    h('option', { value: '' }, !quickKinds.includes(picked) && picked !== 'folder' && picked !== 'custom-once' && S.kinds[picked]
+      ? `🤖 Đang chọn: ${S.kinds[picked].label}`
+      : `🔎 Chọn từ ${allApps.length} công cụ AI khác…`),
+    allApps.map((a) => h('option', { value: a.id, selected: picked === a.id && !quickKinds.includes(picked) }, `${a.label}${a.bridge !== 'none' ? ' (có cầu nối)' : ''}`)),
+    h('option', { value: 'custom-once', selected: picked === 'custom-once' }, '✨ Nguồn AI lạ / tự gõ tên…'),
+    h('option', { value: '__add_app__' }, '➕ Lưu hẳn app AI mới vào danh mục…'));
+
     fill(pickerBar,
-      ...appChoices.map((k) => h('button', {
+      ...quickKinds.map((k) => h('button', {
+        type: 'button',
         class: 'small' + (picked === k ? ' active' : ''),
         onclick: () => { picked = k; renderBody(); },
       }, `🤖 ${S.kinds[k]?.label || k}`)),
+      moreSel,
       h('button', {
+        type: 'button',
+        class: 'small' + (picked === 'custom-once' ? ' active' : ''),
+        onclick: () => { picked = 'custom-once'; renderBody(); },
+      }, '+ AI bất kỳ'),
+      h('button', {
+        type: 'button',
         class: 'small' + (picked === 'folder' ? ' active' : ''),
         onclick: () => { picked = 'folder'; renderBody(); },
-      }, '📁 Từ thư mục trên máy'));
+      }, '📁 Từ thư mục máy'));
 
     const targetProjectId = targetSel.value || null;
 
@@ -1088,82 +1345,58 @@ async function importDialog(defaultTargetProjectId = null) {
       const cat = h('select', {}, Object.entries(S.categories || {}).map(([k, v]) => h('option', { value: k, selected: k === 'code' }, v)));
       fill(contentBox,
         h('div', { class: 'panel' },
-          h('p', { class: 'small-text', text: 'Chọn thư mục dự án có sẵn trên máy: NuaXospt tự đọc tên thư mục, README và Git để tạo hồ sơ dự án ngay.' }),
+          h('p', { class: 'small-text', text: 'Chọn thư mục dự án đã có trên máy: NuaXospt tự đọc tên thư mục, README và Git để tạo dự án và gắn thư mục chính.' }),
           h('label', {}, 'Loại dự án'), cat,
-          h('button', { class: 'primary', style: 'margin-top:10px', onclick: async () => {
+          h('button', { type: 'button', class: 'primary', style: 'margin-top:10px', onclick: async () => {
             const p = await safe(() => R.importFromFolder({ name: newName.value.trim(), category: cat.value }), 'Đã tạo dự án từ thư mục');
             if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
-          } }, '📁 Chọn thư mục…')));
+          } }, '📁 Chọn thư mục trên máy…')));
+      return;
+    }
+
+    if (picked === 'custom-once') {
+      fill(contentBox, await renderPasteAndFilesPanel(customSourceName.trim() || 'AI đang dùng', null));
       return;
     }
 
     const ap = S.kinds[picked];
     if (hasWorkingBridge(picked)) {
-      const prompt = await safe(() => R.importChatPrompt({ mode: 'mcp', targetProjectId, newName: newName.value.trim() }));
+      const prompt = await safe(() => R.importChatPrompt({ mode: 'mcp', targetProjectId, newName: newName.value.trim(), copy: false }));
+      const fallbackPanel = await renderPasteAndFilesPanel(`${ap.label} (bản Web / Online)`, ap);
       fill(contentBox,
         h('div', { class: 'panel' },
           h('p', { class: 'small-text' },
-            `Mở sẵn cuộc trò chuyện đang làm dở trong `, h('b', { text: ap.label }),
-            `, rồi bấm nút dưới đây — ${ap.label} sẽ tự gom mục tiêu, tiến độ và công việc lưu thẳng vào NuaXospt:`),
+            `Mở cuộc trò chuyện đang làm dở trong app `, h('b', { text: ap.label }),
+            ` trên máy, rồi bấm nút dưới đây — AI sẽ tự gom mục tiêu, tiến độ `,
+            h('b', { text: 'VÀ rút trích toàn bộ file code / kịch bản / Artifacts' }),
+            ` ghi thẳng vào thư mục dự án:`),
           h('div', { class: 'row', style: 'margin:10px 0' },
-            h('button', { class: 'primary', onclick: async () => {
+            h('button', { type: 'button', class: 'primary', onclick: async () => {
               const r = await safe(() => R.sendImportPromptToApp({ appId: ap.id, text: prompt }));
               if (r?.ok) {
-                toast(`Đã gửi yêu cầu sang ${ap.label}. Đợi vài giây dự án sẽ tự hiện trong NuaXospt!`);
+                toast(`Đã gửi lệnh hút dự án & toàn bộ file sang ${ap.label}. Đợi vài giây dự án sẽ tự hiện!`);
                 closeModal();
               } else if (r) {
-                toast(r.error || `Đã sao chép lời nhắn — bạn bấm Cmd+V vào ${ap.label} nhé.`, true);
+                toast(r.error || `Đã sao chép câu lệnh — hãy bấm Cmd+V vào ${ap.label}.`, true);
               }
-            } }, `🚀 Hút dự án từ ${ap.label}`),
-            h('button', { class: 'small', onclick: () => R.copy(prompt || '').then(() => toast('Đã sao chép câu lệnh để bạn tự dán Cmd+V')) }, '📋 Sao chép để tự dán')),
-          h('details', { class: 'small-text muted' },
-            h('summary', { text: 'Xem nội dung câu lệnh gửi cho AI' }),
-            copyBox(prompt || ''))));
+            } }, `🚀 Hút dự án & toàn bộ file từ ${ap.label}`),
+            h('button', { type: 'button', class: 'small', onclick: () => R.copy(prompt || '').then(() => toast('Đã sao chép câu lệnh để bạn tự dán Cmd+V')) }, '📋 Sao chép để tự dán')),
+          h('details', { style: 'margin-top:8px' },
+            h('summary', { class: 'small-text' }, h('b', { text: `🌐 Dự án cũ đang nằm trên ${ap.label} bản Online / có kèm ảnh, video, gói .zip tải về? Bấm vào đây` })),
+            h('div', { style: 'margin-top:8px' }, fallbackPanel))));
     } else {
-      const prompt = await safe(() => R.importChatPrompt({ mode: 'paste', targetProjectId, newName: newName.value.trim() }));
-      const pasted = h('textarea', { placeholder: `Dán câu trả lời tóm tắt (hoặc copy thẳng vài tin nhắn cuối) từ ${ap?.label || 'AI'} vào đây…` });
-      pasted.style.minHeight = '120px';
-      const workdir = h('input', { type: 'text', placeholder: 'Chọn thư mục dự án trên máy nếu có (không bắt buộc)' });
-      fill(contentBox,
-        h('div', { class: 'panel' },
-          h('p', { class: 'small-text' },
-            h('b', { text: 'Bước 1 (tuỳ chọn): ' }),
-            `Nhờ ${ap?.label || 'AI'} tóm tắt gọn dự án đang chat dở `,
-            h('button', { class: 'small', onclick: async () => {
-              if (ap?.appName || ap?.url) {
-                const r = await safe(() => R.sendImportPromptToApp({ appId: ap.id, text: prompt }));
-                if (r?.ok) toast(`Đã gửi câu hỏi tóm tắt vào ${ap.label}. Copy câu trả lời dán vào Bước 2 nhé!`);
-                else toast('Đã sao chép câu hỏi — bạn dán Cmd+V vào chat AI nhé.');
-              } else {
-                await R.copy(prompt || '');
-                toast('Đã sao chép câu hỏi tóm tắt');
-              }
-            } }, `💬 Gửi câu hỏi tóm tắt sang ${ap?.label || 'AI'}`)),
-          h('label', { style: 'margin-top:8px' }, 'Bước 2: Dán nội dung vào đây'),
-          pasted,
-          h('div', { class: 'inline', style: 'margin-top:8px' },
-            workdir,
-            h('button', { class: 'small', onclick: async () => { const d = await safe(() => R.pickFolder()); if (d) workdir.value = d; } }, '📁 Gắn thư mục…')),
-          h('div', { class: 'row', style: 'margin-top:10px' },
-            h('button', { class: 'primary', onclick: async () => {
-              const p = await safe(() => R.importFromMarkdown({
-                text: pasted.value,
-                targetProject: targetSel.value || null,
-                name: newName.value.trim(),
-                workdir: workdir.value.trim() || null,
-              }), 'Đã lưu dự án vào NuaXospt');
-              if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
-            } }, '✓ Lưu vào NuaXospt'))));
+      fill(contentBox, await renderPasteAndFilesPanel(ap?.label || picked, ap));
     }
   };
 
   targetSel.addEventListener('change', renderBody);
   newName.addEventListener('change', renderBody);
-  openModal('📥 Đưa dự án đang làm trên AI về NuaXospt', [
+  openModal('📥 Đưa dự án & file từ AI (Online / Desktop) về NuaXospt', [
     h('div', { class: 'two-col' },
       h('div', {}, h('label', {}, 'Lưu vào đâu?'), targetSel),
       nameWrap),
-    h('label', { style: 'margin-top:10px' }, 'Bạn đang làm dở ở đâu?'),
+    folderRow,
+    h('label', { style: 'margin-top:10px' }, 'Nguồn AI bạn đang làm dở (hỗ trợ không giới hạn công cụ):'),
     pickerBar,
     contentBox,
   ], [h('button', { onclick: closeModal }, 'Đóng')]);
