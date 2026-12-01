@@ -779,6 +779,13 @@ function projectDialog(p = null) {
   const workdir = h('input', { type: 'text', value: p?.workdir || '', placeholder: 'Thư mục chính của dự án trên máy (mã nguồn, thư mục video…)' });
   const category = h('select', {}, Object.entries(S.categories || {}).map(([k, v]) => h('option', { value: k, selected: (p?.category || 'other') === k }, v)));
   const deadline = h('input', { type: 'date', value: p?.deadline || '' });
+  // Mẫu quy trình (chỉ khi tạo mới): tạo sẵn mốc + công việc.
+  const template = h('select', {}, h('option', { value: 'blank' }, 'Trống'));
+  if (!p) R.listTemplates().then((list) => fill(template, list.map((t) => h('option', { value: t.id, title: t.milestones.map((m) => m.title).join(' → ') }, t.milestones.length ? `${t.label} — ${t.milestones.map((m) => m.title).join(' → ')}` : t.label)))).catch(() => {});
+  template.addEventListener('change', () => {
+    const cat = { 'video-short': 'video', 'video-youtube': 'video', 'app-web': 'code' }[template.value];
+    if (cat) category.value = cat;
+  });
   const others = S.projects.filter((x) => !p || x.id !== p.id);
   const linkBox = h('div', { class: 'links' }, others.map((x) => h('label', { class: 'inline check' },
     h('input', { type: 'checkbox', value: x.id, checked: !!p?.links?.includes(x.id) }), ' ', x.name)));
@@ -787,6 +794,7 @@ function projectDialog(p = null) {
   openModal(p ? 'Sửa dự án' : 'Dự án mới', [
     h('label', {}, 'Tên dự án'), name,
     h('label', {}, 'Mục tiêu'), goal,
+    p ? null : [h('label', {}, 'Mẫu quy trình ', h('span', { class: 'hint', text: '(tạo sẵn các mốc và công việc, sửa lại được)' })), template],
     h('div', { class: 'two-col' },
       h('div', {}, h('label', {}, 'Loại dự án'), category),
       h('div', {}, h('label', {}, 'Hạn chót ', h('span', { class: 'hint', text: '(không bắt buộc)' })), deadline)),
@@ -802,7 +810,7 @@ function projectDialog(p = null) {
     h('button', { onclick: closeModal }, 'Huỷ'),
     h('button', { class: 'primary', onclick: async () => {
       const data = { name: name.value, goal: goal.value, workdir: workdir.value.trim() || null, category: category.value, deadline: deadline.value || null };
-      const r = await safe(() => (p ? R.updateProject({ id: p.id, patch: data }) : R.createProject({ ...data, ownerAccountId: owner.value || null })), p ? 'Đã lưu' : 'Đã tạo dự án');
+      const r = await safe(() => (p ? R.updateProject({ id: p.id, patch: data }) : R.createProject({ ...data, ownerAccountId: owner.value || null, template: template.value })), p ? 'Đã lưu' : 'Đã tạo dự án');
       if (!r) return;
       const ids = [...linkBox.querySelectorAll('input:checked')].map((i) => i.value);
       if (others.length) await safe(() => R.setLinks({ id: r.id, ids }));

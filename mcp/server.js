@@ -11,6 +11,7 @@ import * as tasks from '../core/tasks.js';
 import * as jobs from '../core/jobs.js';
 import * as toolsMod from '../core/tools.js';
 import * as backup from '../core/backup.js';
+import * as templates from '../core/templates.js';
 import { findCli } from '../core/automation.js';
 
 toolsMod.setCliFinder(findCli);
@@ -109,11 +110,13 @@ export function createServer() {
         goal: z.string().optional(),
         details: z.string().optional().describe('Yêu cầu, phong cách, quy định cố định'),
         workdir: z.string().optional().describe('Thư mục code/làm việc trên máy, nếu có'),
+        template: z.enum(['blank', 'video-short', 'video-youtube', 'image-design', 'app-web', 'marketing']).optional().describe('Mẫu quy trình: tạo sẵn mốc và công việc'),
       },
     },
     wrap(async (a) => {
       const p = store.createProject(a);
-      return ok(`Đã tạo dự án "${p.name}" (id: ${p.id}) tại ${p.dir}`);
+      const t = a.template ? await templates.applyTemplate(p.id, a.template) : null;
+      return ok(`Đã tạo dự án "${p.name}" (id: ${p.id}) tại ${p.dir}${t ? ` theo mẫu "${t}"` : ''}`);
     }),
   );
 
@@ -204,6 +207,16 @@ export function createServer() {
       const d = tasks.listTasks(p.id);
       if (!d.total) return ok('Chưa có công việc nào. Dùng add_task để thêm.');
       return ok([`Tiến độ ${d.done}/${d.total} (${d.percent}%)`, ...d.milestones.map((ms) => [`## ${ms.title} (${ms.done}/${ms.total})`, ...ms.tasks.map((t) => `- [${t.done ? 'x' : ' '}] #${t.n} ${t.text}`)].join('\n'))].join('\n'));
+    }),
+  );
+
+  server.registerTool(
+    'next_task',
+    { description: 'Việc tiếp theo nên làm của dự án (việc chưa xong đầu tiên theo thứ tự mốc).', inputSchema: { project: z.string() } },
+    wrap(async ({ project }) => {
+      const p = store.requireProject(project);
+      const t = tasks.nextTask(p.id);
+      return ok(t ? `Việc tiếp theo: #${t.n} ${t.text} (mốc: ${t.milestone}). Tiến độ ${t.progress}. Làm xong thì gọi update_task.` : 'Đã xong mọi công việc (hoặc chưa có công việc).');
     }),
   );
 

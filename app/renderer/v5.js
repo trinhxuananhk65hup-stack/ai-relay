@@ -111,12 +111,42 @@ function mdLite(text, p = null) {
   return wrap;
 }
 
+// Thay đổi file của một lượt AI (học từ khung xem diff của Conductor / Vibe Kanban) + hoàn tác (như /rewind).
+function changesBox(p, cp, changes) {
+  if (!changes?.length) return null;
+  const ICON = { A: '🟢 thêm', M: '🟡 sửa', D: '🔴 xoá' };
+  return h('details', { class: 'changes' },
+    h('summary', { class: 'small-text', text: `📝 ${changes.length} file thay đổi` }),
+    h('ul', { class: 'plain small-text' }, changes.slice(0, 200).map((c) => h('li', {},
+      h('span', { class: 'muted', text: `${ICON[c.status] || c.status} ` }),
+      h('button', { class: 'link', onclick: () => showDiff(p, cp, c) }, c.path)))),
+    cp ? h('button', { class: 'small', onclick: () => revertTurn(p, cp, changes) }, '↩︎ Hoàn tác thay đổi của lượt này') : null);
+}
+
+async function showDiff(p, cp, c) {
+  const d = await R.fileDiff({ id: p.id, cp, file: c.path }).catch(() => null);
+  const pre = h('pre', { class: 'diff' });
+  if (!d) pre.textContent = 'Thư mục này không phải kho git nên chỉ biết file đã đổi, không xem được nội dung thay đổi.';
+  else for (const line of d.split('\n')) pre.append(h('div', { class: line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'del' : line.startsWith('@@') ? 'hunk' : '', text: line || ' ' }));
+  openModal(`Thay đổi: ${c.path}`, [pre], [h('button', { class: 'primary', onclick: closeModal }, 'Đóng')]);
+}
+
+async function revertTurn(p, cp, changes) {
+  const added = changes.filter((c) => c.status === 'A');
+  const msg = `Hoàn tác về trước lượt này?\n• Khôi phục ${changes.length - added.length} file đã sửa/xoá\n${added.length ? `• Chuyển ${added.length} file mới tạo vào Thùng rác` : ''}\n(Chỉ với thư mục là kho git.)`;
+  if (!confirm(msg)) return;
+  const r = await safe(() => R.revertCheckpoint({ id: p.id, cp, trashAdded: true }));
+  if (r) toast(`Đã khôi phục ${r.restored} file${r.trashed ? `, chuyển ${r.trashed} file mới vào Thùng rác` : ''}`);
+}
+
 function chatBubble(p, m) {
   const who = m.role === 'user' ? 'Bạn' : m.role === 'system' ? 'NuaXospt' : `Điều phối viên${m.tool ? ` · ${m.tool}` : ''}`;
   return h('div', { class: `bubble ${m.role}${m.error ? ' error' : ''}` },
     h('div', { class: 'bubble-head muted small-text', text: `${who} · ${new Date(m.at).toLocaleString('vi-VN')}` }),
     m.role === 'system' ? h('details', {}, h('summary', { class: 'small-text', text: String(m.text).split('\n')[0].slice(0, 120) }), mdLite(m.text, p)) : mdLite(m.text, p),
-    m.jobs?.length ? h('div', { class: 'chips' }, m.jobs.map((j) => h('button', { class: 'small', onclick: () => go({ ...view, tab: 'jobs' }) }, `🔧 Việc #${j.n}: ${j.title} → ${j.tool || '?'}`))) : null);
+    m.jobs?.length ? h('div', { class: 'chips' }, m.jobs.map((j) => h('button', { class: 'small', onclick: () => go({ ...view, tab: 'jobs' }) }, `🔧 Việc #${j.n}: ${j.title} → ${j.tool || '?'}`))) : null,
+    changesBox(p, m.checkpoint, m.changes),
+    m.usage?.total_tokens ? h('div', { class: 'muted small-text', text: `${Number(m.usage.total_tokens).toLocaleString('vi-VN')} token` }) : null);
 }
 
 // ---------- Việc con ----------
@@ -189,6 +219,7 @@ function jobCard(p, j, T) {
     h('details', {}, h('summary', { class: 'small-text', text: 'Lời nhắn đã giao' }), h('pre', { class: 'prompt', text: j.prompt })),
     j.result?.text ? h('details', { open: !files.length }, h('summary', { class: 'small-text', text: 'Kết quả' }), mdLite(j.result.text, p)) : null,
     files.length ? thumbs : null,
+    changesBox(p, j.checkpoint, j.changes),
     drop,
     actions.length ? h('div', { class: 'row' }, actions) : null);
 }
@@ -288,7 +319,10 @@ async function toolsPage(el) {
       h('div', { class: 'chips' }, t.capabilities.map((c) => h('span', { class: 'badge', text: `${CAP_ICON[c]} ${meta.capabilities[c]}` }))),
       t.note ? h('p', { class: 'muted small-text', text: t.note }) : null,
       h('div', { class: 'row' }, modes.length ? modes : h('span', { class: 'muted small-text', text: 'Chưa có cách kết nối' })),
-      h('div', { class: 'row small-text' }, 'Token: ', st, t.status.note ? h('span', { class: 'muted', text: ` ${t.status.note}` }) : null));
+      h('div', { class: 'row small-text' }, 'Token: ', st,
+        t.readyAt ? h('span', { class: 'muted', text: ` · dự kiến dùng lại lúc ${new Date(t.readyAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` }) : null,
+        t.usage5h?.tokens ? h('span', { class: 'muted', text: ` · 5 giờ qua: ${t.usage5h.tokens.toLocaleString('vi-VN')} token / ${t.usage5h.turns} lượt` }) : null,
+        t.status.note ? h('span', { class: 'muted', text: ` · ${t.status.note}` }) : null));
   });
   fill(el, h('div', { class: 'project-page' },
     h('div', { class: 'pp-head' }, h('h2', { text: '🧰 Kho công cụ' }), h('button', { class: 'primary small', onclick: () => toolDialog(null, el) }, '+ Thêm công cụ')),

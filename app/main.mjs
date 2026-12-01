@@ -19,6 +19,8 @@ import * as jobs from '../core/jobs.js';
 import * as orch from '../core/orchestrator.js';
 import * as runner from '../core/runner.js';
 import * as backup from '../core/backup.js';
+import * as templates from '../core/templates.js';
+import * as checkpoints from '../core/checkpoints.js';
 import { safeStorage, webContents } from 'electron';
 import os from 'node:os';
 
@@ -297,7 +299,11 @@ function startChat(projectId, text) {
 async function pumpJobs() {
   if (stopped) return;
   const open = jobs.allOpenJobs(store.listProjects);
+  const busyCliProjects = new Set(open.filter((x) => x.status === 'running' && x.mode === 'cli').map((x) => x.projectId));
   for (const j of open.filter((x) => x.status === 'queued' && !jobBusy.has(x.id))) {
+    // Mỗi dự án chỉ chạy một việc CLI một lúc, để hai AI không sửa cùng thư mục cùng lúc.
+    if (j.mode === 'cli' && (busyCliProjects.has(j.projectId) || chatBusy.has(j.projectId))) continue;
+    if (j.mode === 'cli') busyCliProjects.add(j.projectId);
     jobBusy.add(j.id);
     orch.executeJob(j.id, jobDeps())
       .then((r) => {
@@ -412,7 +418,27 @@ const handlers = {
   addAccount: (a) => store.addAccount(a),
   updateAccount: ({ id, patch }) => store.updateAccount(id, patch),
   removeAccount: (id) => store.removeAccount(id),
-  createProject: (p) => store.createProject(p),
+  createProject: async (p) => {
+    const created = store.createProject(p);
+    if (p.template) await templates.applyTemplate(created.id, p.template);
+    return store.getProject(created.id);
+  },
+  listTemplates: () => templates.listTemplates(),
+  fileDiff: ({ id, cp, file }) => checkpoints.fileDiff(id, cp, file),
+  revertCheckpoint: async ({ id, cp, trashAdded }) => {
+    const r = await checkpoints.revertToCheckpoint(id, cp);
+    let trashed = 0;
+    if (trashAdded) {
+      for (const f of r.added) {
+        try {
+          await shell.trashItem(f);
+          trashed++;
+        } catch { /* bỏ qua */ }
+      }
+    }
+    store.appendLog(id, `Hoàn tác về mốc ${cp}: khôi phục ${r.restored.length} file${trashed ? `, chuyển ${trashed} file mới vào Thùng rác` : ''}`, 'Bạn');
+    return { restored: r.restored.length, trashed, added: r.added.length };
+  },
   updateProject: ({ id, patch }) => store.updateProject(id, patch),
   removeProject: async (id) => {
     const p = store.removeProject(id, { skipDisk: true });

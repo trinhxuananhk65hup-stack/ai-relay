@@ -12,6 +12,7 @@ const names = [
   'permissions', 'openPermission', 'testAutomation', 'stopAll',
   'listJobs', 'createJob', 'approveJob', 'cancelJob', 'retryJob', 'submitJobText', 'submitJobFiles', 'copyJobPrompt',
   'listAssets', 'assetPreview', 'revealPath', 'openPath',
+  'listTemplates', 'fileDiff', 'revertCheckpoint',
   'readChat', 'sendChat', 'setOrchestrator', 'setAutoContinue', 'acceptSwitch', 'dismissSwitch',
   'backupSettings', 'addBackupTarget', 'removeBackupTarget', 'setBackupOptions', 'backupNow', 'history', 'projectAt', 'restoreProjectAt', 'restoreFrom',
 ];

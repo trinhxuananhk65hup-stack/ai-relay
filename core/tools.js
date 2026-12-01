@@ -2,6 +2,7 @@
 // các cách kết nối (CLI chạy nền, API key, dán vào app) và trạng thái token (sẵn sàng / gần hết / hết).
 import { loadConfig, saveConfig, slugify, getAppProfile, listApps } from './store.js';
 import { hasSecret } from './secrets.js';
+import { usageByTool } from './usage.js';
 
 export const CAPABILITIES = {
   orchestrate: 'Điều phối (bộ não)',
@@ -68,6 +69,8 @@ export function listTools({ cliFinder = defaultCliFinder } = {}) {
   const custom = cfg.tools || {};
   const order = [...new Set([...(cfg.toolOrder || []), ...DEFAULT_ORDER, ...Object.keys(custom)])];
   const out = [];
+  const usage = usageByTool();
+  const resetH = Number(cfg.toolResetHours) || DEFAULT_RESET_HOURS;
   for (const id of order) {
     const b = BUILTIN_TOOLS[id];
     const c = custom[id];
@@ -91,7 +94,10 @@ export function listTools({ cliFinder = defaultCliFinder } = {}) {
       modes,
       available: modes.cli || modes.api || modes.paste,
       status: toolStatus(id, cfg),
+      usage5h: usage[id] || { tokens: 0, turns: 0 },
     });
+    const st = out[out.length - 1].status;
+    if (st.state === 'exhausted' && st.since) out[out.length - 1].readyAt = new Date(Date.parse(st.since) + resetH * 3600_000).toISOString();
   }
   return out;
 }

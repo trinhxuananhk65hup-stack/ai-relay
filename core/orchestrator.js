@@ -6,7 +6,9 @@ import { getProject, requireProject, updateProject, appendLog, setActivity, read
 import { listTools, getTool, setToolStatus, pickTool, CAPABILITIES, looksExhausted } from './tools.js';
 import { getJob, updateJob, failJob, submitJobResult, assetsDir, listJobs, createJob, jobsSummary, logAction, JOB_STATES } from './jobs.js';
 import { runCli, callApi, snapshotDir, newFiles } from './runner.js';
-import { tasksSummary } from './tasks.js';
+import { tasksSummary, nextTask } from './tasks.js';
+import { takeCheckpoint, changesSince } from './checkpoints.js';
+import { recordUsage } from './usage.js';
 
 const now = () => new Date().toISOString();
 
@@ -48,11 +50,14 @@ export async function executeJob(jobId, deps) {
   try {
     if (job.mode === 'cli') {
       const before = snapshotDir(assets);
+      const cp = await safeCheckpoint(p, `việc #${job.n}`);
       logAction(`Chạy ${tool.label} (CLI) cho việc #${job.n}`, { projectId: p.id });
       const r = await runCli({ cli: tool.cli, bin: tool.cliPath, prompt: jobPrompt(job, p, assets), model: tool.model, cwd: p.workdir || projectDir(p.id) });
+      recordUsage(tool.id, r.usage, { projectId: p.id, kind: 'job' });
       if (!r.ok) return handleFailure(job, tool, r.error, r.exhausted, deps);
       const files = newFiles(assets, before);
-      job = updateJob(jobId, { result: { text: r.text, files } });
+      const changes = cp ? await safeChanges(p.id, cp) : [];
+      job = updateJob(jobId, { result: { text: r.text, files }, checkpoint: cp, changes });
       return submitJobResult(jobId, { text: '', files: [], by: tool.label });
     }
     if (job.mode === 'api') {
@@ -88,6 +93,22 @@ function handleFailure(job, tool, error, exhausted, deps) {
     error: `${tool.label} đã hết token. ${alt ? `Đề xuất chuyển sang ${alt.tool.label} — bấm Duyệt để chạy lại bằng công cụ này.` : 'Chưa có công cụ thay thế đang dùng được.'}`,
     suggestTool: alt ? { id: alt.tool.id, label: alt.tool.label, mode: alt.mode } : null,
   });
+}
+
+// Mốc kiểm tra thư mục chính trước khi AI làm (để xem thay đổi và hoàn tác). Lỗi chụp mốc không chặn công việc.
+async function safeCheckpoint(p, label) {
+  try {
+    return await takeCheckpoint(p.id, p.workdir, label);
+  } catch {
+    return null;
+  }
+}
+async function safeChanges(projectId, cp) {
+  try {
+    return (await changesSince(projectId, cp)).slice(0, 500);
+  } catch {
+    return [];
+  }
 }
 
 // ---------- chat với Điều phối viên ----------
@@ -148,6 +169,10 @@ function preamble(p, tools, me) {
     '',
     '## Công việc',
     tasksSummary(p.id) || '(chưa có)',
+    (() => {
+      const nt = nextTask(p.id);
+      return nt ? `Việc tiếp theo nên làm: #${nt.n} ${nt.text} (${nt.milestone})` : '';
+    })(),
     '',
     '## Việc con gần đây',
     jobsSummary(p.id) || '(chưa có)',
@@ -211,6 +236,7 @@ export async function sendChat(projectId, text, deps, { system = false } = {}) {
   const started = now();
   setActivity(p.id, 'working', `Điều phối viên (${me.tool.label}) đang làm`);
   const prompt = conv ? text : `${preamble(p, tools, me)}\n\n---\nTin nhắn của người dùng:\n${text}`;
+  const cp = await safeCheckpoint(p, 'lượt chat');
   logAction(`Điều phối viên ${me.tool.label} nhận tin nhắn`, { projectId: p.id });
   let r = await runCli({ cli: me.tool.cli, bin: me.tool.cliPath, prompt, model: me.model, conversation: conv, cwd: p.workdir || projectDir(p.id) });
   // Phiên cũ hỏng/hết hạn: thử lại bằng phiên mới (kèm đầy đủ ngữ cảnh).
@@ -231,10 +257,12 @@ export async function sendChat(projectId, text, deps, { system = false } = {}) {
     const msg = appendChat(p.id, { role: 'assistant', error: true, tool: me.tool.label, text: `Lỗi khi chạy ${me.tool.label}: ${String(r.error).slice(0, 1500)}` });
     return { ok: false, message: msg };
   }
+  recordUsage(me.tool.id, r.usage, { projectId: p.id, kind: 'chat' });
   if (r.conversation) updateProject(p.id, { orchestratorSessions: { ...sessions, [me.tool.id]: r.conversation } });
+  const changes = cp ? await safeChanges(p.id, cp) : [];
   const applied = applyDirectives(p.id, r.text, { tasks: deps.tasks });
   const jobsThisTurn = listJobs(p.id).filter((j) => j.createdAt >= started).map((j) => ({ id: j.id, n: j.n, title: j.title, tool: j.toolLabel, status: j.status }));
-  const msg = appendChat(p.id, { role: 'assistant', tool: me.tool.label, model: me.model || null, text: stripDirectives(r.text) || '(đã thực hiện)', jobs: jobsThisTurn, usage: r.usage || null });
+  const msg = appendChat(p.id, { role: 'assistant', tool: me.tool.label, model: me.model || null, text: stripDirectives(r.text) || '(đã thực hiện)', jobs: jobsThisTurn, usage: r.usage || null, checkpoint: changes.length ? cp : null, changes });
   if (!listJobs(p.id, { status: ['approval', 'waiting_result', 'running', 'queued'] }).length) setActivity(p.id, 'done', `Điều phối viên đã trả lời`);
   if (applied.error) appendLog(p.id, `Không thực hiện được lệnh của Điều phối viên: ${applied.error}`, 'NuaXospt');
   return { ok: true, message: msg };

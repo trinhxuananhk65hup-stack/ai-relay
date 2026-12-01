@@ -30,7 +30,7 @@ const call = async (name, args = {}) => {
 test('liệt kê công cụ và hướng dẫn', async () => {
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ['add_note', 'add_shared_note', 'add_task', 'create_project', 'delegate', 'get_job', 'get_project_context', 'get_tasks', 'link_projects', 'list_jobs', 'list_projects', 'list_tools', 'query_history', 'read_file', 'report_limit', 'save_file', 'search_projects', 'submit_result', 'update_task', 'write_handoff']);
+  assert.deepEqual(names, ['add_note', 'add_shared_note', 'add_task', 'create_project', 'delegate', 'get_job', 'get_project_context', 'get_tasks', 'link_projects', 'list_jobs', 'list_projects', 'list_tools', 'next_task', 'query_history', 'read_file', 'report_limit', 'save_file', 'search_projects', 'submit_result', 'update_task', 'write_handoff']);
   assert.match(client.getInstructions(), /delegate/);
   assert.match(client.getInstructions(), /KHÔNG ghi liên tục/);
 });

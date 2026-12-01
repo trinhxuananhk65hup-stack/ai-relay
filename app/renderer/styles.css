@@ -305,3 +305,10 @@ ul.plain label.check { display: inline; }
 label.mode { margin-right: 10px; }
 .key-row input { min-width: 280px; }
 .timeline li { padding: 4px 0; border-bottom: 1px dashed var(--line); }
+
+.changes { margin-top: 8px; }
+.changes ul { max-height: 180px; overflow-y: auto; }
+pre.diff { font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 60vh; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 0; }
+pre.diff .add { background: rgba(21, 128, 61, 0.15); }
+pre.diff .del { background: rgba(185, 28, 28, 0.15); }
+pre.diff .hunk { color: #2563eb; }

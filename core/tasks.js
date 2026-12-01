@@ -135,3 +135,13 @@ export function tasksSummary(projectId, { maxOpen = 15 } = {}) {
   const open = d.milestones.flatMap((ms) => ms.tasks.filter((t) => !t.done).map((t) => `- [ ] #${t.n} ${t.text} (${ms.title})`));
   return [`Tiến độ: ${d.done}/${d.total} việc (${d.percent}%)`, ...open.slice(0, maxOpen), open.length > maxOpen ? `… và ${open.length - maxOpen} việc khác` : ''].filter(Boolean).join('\n');
 }
+
+/** Việc tiếp theo nên làm: việc chưa xong đầu tiên theo thứ tự mốc (như "task-master next"). */
+export function nextTask(projectId) {
+  const d = listTasks(projectId);
+  for (const ms of d.milestones) {
+    const t = ms.tasks.find((x) => !x.done);
+    if (t) return { ...t, milestone: ms.title, progress: `${d.done}/${d.total}` };
+  }
+  return null;
+}
