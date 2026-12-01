@@ -81,7 +81,7 @@ function nextN(projectId) {
  * Giao việc mới. Tự chọn công cụ nếu không chỉ định.
  * Quy tắc tự giao: việc chạy bằng CLI/API thì chạy luôn; việc phải mở app (dán) thì chờ bạn duyệt.
  */
-export function createJob(projectId, { title, prompt, capability = null, toolId = null, requestedBy = 'Bạn', autoApprove = false, toolsOpts } = {}) {
+export function createJob(projectId, { title, prompt, capability = null, toolId = null, requestedBy = 'Bạn', autoApprove = false, toolsOpts, threadId = null } = {}) {
   const p = requireProject(projectId);
   if (!String(prompt || '').trim()) throw new Error('Cần mô tả việc cần làm (prompt)');
   let choice = null;
@@ -107,6 +107,7 @@ export function createJob(projectId, { title, prompt, capability = null, toolId 
     mode: choice?.mode || null,
     status: !choice ? 'failed' : choice.mode === 'paste' && !autoApprove ? 'approval' : 'queued',
     requestedBy,
+    threadId,
     createdAt: now(),
     updatedAt: now(),
     result: null,

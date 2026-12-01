@@ -21,6 +21,7 @@ import * as runner from '../core/runner.js';
 import * as backup from '../core/backup.js';
 import * as templates from '../core/templates.js';
 import * as checkpoints from '../core/checkpoints.js';
+import * as threads from '../core/threads.js';
 import { safeStorage, webContents } from 'electron';
 import os from 'node:os';
 
@@ -190,7 +191,8 @@ function projectView(p) {
     digestNewer: handoff.isDigestNewer(p.id),
     tasks: { total: t.total, done: t.done, percent: t.percent },
     openJobs: jobs.listJobs(p.id, { status: ['queued', 'approval', 'running', 'waiting_result'] }).length,
-    chatBusy: chatBusy.has(p.id),
+    chatBusy: chatBusy.has(p.id) || [...threadBusy].some((k) => k.startsWith(`${p.id}/`)),
+    threadsRunning: [...threadBusy].filter((k) => k.startsWith(`${p.id}/`)).length,
   };
 }
 
@@ -240,7 +242,7 @@ function fullState() {
       const b = backup.backupSettings();
       return { targets: b.targets.length, lastBackupAt: b.lastBackupAt, failed: b.lastResults.some((x) => !x.ok) };
     })(),
-    running: { processes: runner.runningCount(), chats: chatBusy.size, jobs: jobBusy.size },
+    running: { processes: runner.runningCount(), chats: chatBusy.size + threadBusy.size, jobs: jobBusy.size },
   };
 }
 
@@ -249,10 +251,10 @@ const changed = () => {
   if (winAlive() && !win.webContents.isDestroyed()) win.webContents.send('relay:changed');
 };
 
-async function pasteToApp(appId, text) {
+async function pasteToApp(appId, text, { newChat = true } = {}) {
   clipboard.writeText(text);
   if (!accessibilityOk(true)) return { ok: false, error: 'Cần quyền Trợ năng để tự dán (Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng)' };
-  return automation.pasteIntoApp(appId, { newChat: true, expect: text });
+  return automation.pasteIntoApp(appId, { newChat, expect: text });
 }
 
 const jobDeps = () => ({ findCli: automation.findCli, getSecret: secrets.getSecret, paste: pasteToApp, fetchImpl: globalThis.fetch });
@@ -295,11 +297,43 @@ function startChat(projectId, text) {
   return { started: true };
 }
 
+// ---------- luồng song song ----------
+const threadBusy = new Set(); // "<dự án>/<luồng>" đang chạy một lượt
+const tKey = (pid, tid) => `${pid}/${tid}`;
+function threadDeps() {
+  return { findCli: automation.findCli, ensureBridge, tasks, paste: pasteToApp };
+}
+function startThread(pid, tid, text, opts = {}) {
+  const k = tKey(pid, tid);
+  if (threadBusy.has(k)) throw new Error('Luồng này đang chạy lượt trước, đợi một chút (các luồng khác vẫn chạy song song được).');
+  stopped = false;
+  threadBusy.add(k);
+  changed();
+  threads.sendThreadMessage(pid, tid, text, threadDeps(), opts)
+    .then((t) => {
+      if (!winAlive() || !win.isFocused()) notify(`thread-${k}-${Date.now()}`, `${store.getProject(pid)?.name || 'NuaXospt'} · ${t.title}`, t.status === 'done' ? 'Luồng đã trả lời' : t.status === 'waiting' ? 'Đã gửi, chờ bạn nộp câu trả lời' : 'Luồng gặp lỗi');
+    })
+    .catch((e) => {
+      try { threads.updateThread(pid, tid, { status: 'error' }); } catch { /* bỏ qua */ }
+      console.error('Luồng lỗi:', e);
+    })
+    .finally(() => {
+      threadBusy.delete(k);
+      changed();
+    });
+  return { started: true };
+}
+
 /** Chạy các việc con đang chờ; báo cho Điều phối viên khi việc nó giao đã có kết quả. */
 async function pumpJobs() {
   if (stopped) return;
   const open = jobs.allOpenJobs(store.listProjects);
   const busyCliProjects = new Set(open.filter((x) => x.status === 'running' && x.mode === 'cli').map((x) => x.projectId));
+  // Luồng đang chạy thẳng trong thư mục chính (không nhánh riêng) cũng chiếm thư mục đó.
+  for (const k of threadBusy) {
+    const [pid, tid] = k.split('/');
+    try { if (!threads.getThread(pid, tid).worktree) busyCliProjects.add(pid); } catch { /* bỏ qua */ }
+  }
   for (const j of open.filter((x) => x.status === 'queued' && !jobBusy.has(x.id))) {
     // Mỗi dự án chỉ chạy một việc CLI một lúc, để hai AI không sửa cùng thư mục cùng lúc.
     if (j.mode === 'cli' && (busyCliProjects.has(j.projectId) || chatBusy.has(j.projectId))) continue;
@@ -319,10 +353,22 @@ async function pumpJobs() {
   // Việc do Điều phối viên giao đã xong/lỗi mà chưa báo lại: gửi một lượt cập nhật để nó làm tiếp.
   for (const p of store.listProjects()) {
     if (chatBusy.has(p.id) || p.autoContinue === false) continue;
-    const finished = jobs.listJobs(p.id).filter((j) => j.requestedBy === 'Điều phối viên' && ['done', 'failed'].includes(j.status) && !j.orchestratorNotified);
+    const finished = jobs.listJobs(p.id).filter((j) => ['Điều phối viên', 'Luồng'].includes(j.requestedBy) && ['done', 'failed'].includes(j.status) && !j.orchestratorNotified);
     if (!finished.length) continue;
-    for (const j of finished) jobs.updateJob(j.id, { orchestratorNotified: true });
-    runChat(p.id, () => orch.sendChat(p.id, orch.jobUpdateMessage(finished), chatDeps(), { system: true })).catch(() => {});
+    // Báo kết quả về đúng luồng đã giao việc (luồng cũ "Điều phối viên" nếu không rõ luồng).
+    const byThread = new Map();
+    for (const j of finished) {
+      const tid = j.threadId || 'dieu-phoi-vien';
+      if (!byThread.has(tid)) byThread.set(tid, []);
+      byThread.get(tid).push(j);
+    }
+    for (const [tid, list] of byThread) {
+      let t;
+      try { t = threads.getThread(p.id, tid); } catch { t = null; }
+      if (!t || t.mode !== 'cli' || threadBusy.has(tKey(p.id, tid))) continue;
+      for (const j of list) jobs.updateJob(j.id, { orchestratorNotified: true });
+      try { startThread(p.id, tid, orch.jobUpdateMessage(list), { system: true }); } catch { /* bỏ qua */ }
+    }
   }
 }
 
@@ -366,7 +412,21 @@ function attachDownload(file) {
   }
   if (!st.isFile() || st.size === 0) return;
   const waiting = jobs.allOpenJobs(store.listProjects).filter((j) => j.status === 'waiting_result' && j.mode === 'paste' && j.pastedAt && Date.parse(j.pastedAt) <= st.mtimeMs + 1000);
-  if (!waiting.length) return;
+  if (!waiting.length) {
+    // Không có việc con chờ: gắn cho luồng dán (ChatGPT, Gemini…) đang chờ câu trả lời gần nhất.
+    const ts = threads.waitingPasteThreads(store.listProjects).filter((t) => t.waitingSince && Date.parse(t.waitingSince) <= st.mtimeMs + 1000);
+    if (!ts.length) return;
+    const t = ts.sort((a, b) => b.waitingSince.localeCompare(a.waitingSince))[0];
+    attached.add(file);
+    try {
+      threads.submitThreadReply(t.projectId, t.id, { files: [{ from: file }], by: `${t.toolLabel} (tải về)` });
+      notify(`dl-${file}`, `Luồng "${t.title}" đã nhận file`, path.basename(file));
+      changed();
+    } catch (e) {
+      console.error('Gắn file cho luồng lỗi:', e.message);
+    }
+    return;
+  }
   const j = waiting.sort((a, b) => b.pastedAt.localeCompare(a.pastedAt))[0];
   attached.add(file);
   try {
@@ -636,6 +696,45 @@ const handlers = {
   },
   revealPath: ({ id, file }) => shell.showItemInFolder(allowedProjectFile(id, file)),
   openPath: ({ id, file }) => shell.openPath(allowedProjectFile(id, file)),
+  // ---------- luồng song song ----------
+  listThreads: (id) => threads.listThreads(id).map((t) => ({ ...t, busy: threadBusy.has(tKey(id, t.id)) })),
+  createThread: ({ id, title, toolId, model, isolate, message }) => {
+    const t = threads.createThread(id, { title, toolId, model, isolate });
+    if (String(message || '').trim()) startThread(id, t.id, String(message).trim());
+    return t;
+  },
+  readThread: ({ id, tid }) => ({ thread: threads.getThread(id, tid), messages: threads.readThreadChat(id, tid), busy: threadBusy.has(tKey(id, tid)) }),
+  sendThread: ({ id, tid, text }) => {
+    if (!String(text || '').trim()) throw new Error('Tin nhắn trống');
+    return startThread(id, tid, String(text).trim());
+  },
+  submitThreadReply: async ({ id, tid, text, paths, pick }) => {
+    let files = (paths || []).map((f) => ({ from: f }));
+    if (pick) {
+      const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] }) : dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] }));
+      if (r.canceled) return null;
+      files = r.filePaths.map((f) => ({ from: f }));
+    }
+    return threads.submitThreadReply(id, tid, { text, files });
+  },
+  changeThreadTool: ({ id, tid, toolId, model }) => {
+    const tool = toolsMod.getTool(toolId);
+    const mode = tool?.modes.cli ? 'cli' : tool?.modes.paste ? 'paste' : null;
+    if (!mode) throw new Error('Công cụ này chưa dùng được');
+    return threads.updateThread(id, tid, { toolId, toolLabel: tool.label, mode, model: model || '', sessionId: null, status: 'idle', exhausted: false });
+  },
+  renameThread: ({ id, tid, title }) => threads.updateThread(id, tid, { title: String(title || '').trim().slice(0, 120) || 'Luồng' }),
+  markThreadSeen: ({ id, tid }) => threads.markThreadSeen(id, tid),
+  setThreadResult: ({ id, tid, at }) => threads.setThreadResult(id, tid, at),
+  mergeThread: ({ id, tid }) => threads.mergeThread(id, tid),
+  discardWorktree: ({ id, tid }) => threads.discardWorktree(id, tid),
+  archiveThread: ({ id, tid }) => threads.archiveThread(id, tid),
+  collectResults: (id) => threads.collectResults(id),
+  exportResults: (id) => {
+    const f = threads.exportResults(id);
+    shell.openPath(f);
+    return f;
+  },
   // ---------- chat với Điều phối viên ----------
   readChat: (id) => ({ messages: orch.readChat(id), busy: chatBusy.has(id) }),
   sendChat: ({ id, text }) => {

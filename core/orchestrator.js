@@ -201,7 +201,7 @@ export function applyDirectives(projectId, text, deps = {}) {
       try {
         if (item.delegate) {
           const x = item.delegate;
-          out.jobs.push(createJob(projectId, { title: x.title, prompt: x.prompt, capability: x.capability || null, toolId: x.tool || null, requestedBy: 'Điều phối viên', toolsOpts: deps.toolsOpts }));
+          out.jobs.push(createJob(projectId, { title: x.title, prompt: x.prompt, capability: x.capability || null, toolId: x.tool || null, requestedBy: deps.threadId ? 'Luồng' : 'Điều phối viên', threadId: deps.threadId || null, toolsOpts: deps.toolsOpts }));
         }
         if (item.add_task && deps.tasks) out.tasks.push(deps.tasks.addTask(projectId, item.add_task.text, { milestone: item.add_task.milestone }, 'Điều phối viên'));
         if (item.done_task && deps.tasks) out.tasks.push(deps.tasks.setTaskDone(projectId, item.done_task, true, 'Điều phối viên'));

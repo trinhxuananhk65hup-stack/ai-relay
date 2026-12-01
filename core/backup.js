@@ -13,6 +13,8 @@ secrets.json.tmp
 *.tmp
 .DS_Store
 projects/*/snapshots/
+projects/*/worktrees/
+projects/*/checkpoints/
 # Tài nguyên lớn (video, âm thanh, file dựng) không đưa lên git: dùng nơi lưu trữ thư mục
 projects/*/assets/**/*.mp4
 projects/*/assets/**/*.mov
@@ -42,7 +44,9 @@ export async function ensureRepo() {
   const home = relayHome();
   fs.mkdirSync(home, { recursive: true });
   const gi = path.join(home, '.gitignore');
-  if (!fs.existsSync(gi) || !fs.readFileSync(gi, 'utf8').includes('secrets.json')) fs.writeFileSync(gi, GITIGNORE);
+  if (!fs.existsSync(gi) || !fs.readFileSync(gi, 'utf8').includes('worktrees')) fs.writeFileSync(gi, GITIGNORE);
+  // Bản cũ lỡ đưa mốc kiểm tra/nhánh riêng vào git: gỡ khỏi git (file vẫn giữ trên máy).
+  await git(['rm', '-r', '-q', '--cached', '--ignore-unmatch', 'projects/*/worktrees', 'projects/*/checkpoints']);
   if (!fs.existsSync(path.join(home, '.git'))) {
     await mustGit(['init', '-q']);
     await git(['checkout', '-q', '-b', 'main']);

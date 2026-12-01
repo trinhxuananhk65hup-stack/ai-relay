@@ -312,3 +312,19 @@ pre.diff { font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-hei
 pre.diff .add { background: rgba(21, 128, 61, 0.15); }
 pre.diff .del { background: rgba(185, 28, 28, 0.15); }
 pre.diff .hunk { color: #2563eb; }
+
+/* ---------- Luồng song song (kiểu Claude) ---------- */
+.threads { display: grid; grid-template-columns: 250px 1fr; gap: 12px; height: calc(100vh - 300px); min-height: 420px; }
+.thread-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; border-right: 1px solid var(--line); padding-right: 10px; }
+.thread-list .new-btn { margin-bottom: 6px; }
+.thread-item { text-align: left; border: 1px solid transparent; background: none; padding: 7px 9px; border-radius: 8px; }
+.thread-item:hover { background: var(--panel); border-color: var(--line); }
+.thread-item.active { background: var(--accent-soft); border-color: var(--accent); }
+.ti-title { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ti-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.thread-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.thread-head h3 { margin: 0; font-size: 15px; }
+.thread-head .row { margin-left: auto; }
+.clickable { cursor: pointer; }
+.new-thread textarea { margin-top: 8px; }

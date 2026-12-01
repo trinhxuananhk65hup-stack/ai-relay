@@ -1,6 +1,6 @@
 {
   "name": "nuaxospt",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Trung tâm điều phối dự án: chat một nơi, giao việc cho nhiều công cụ AI, sao lưu và khôi phục",
   "type": "module",
   "main": "app/main.mjs",

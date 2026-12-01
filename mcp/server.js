@@ -264,7 +264,9 @@ export function createServer() {
     },
     wrap(async ({ project, prompt, capability, tool, title }) => {
       const p = store.requireProject(project);
-      const j = jobs.createJob(p.id, { title, prompt, capability: capability || null, toolId: tool || null, requestedBy: 'Điều phối viên' });
+      // Gọi từ một luồng của NuaXospt: biến môi trường cho biết luồng nào để báo kết quả về đúng luồng.
+      const threadId = process.env.NUAXOSPT_PROJECT === p.id ? process.env.NUAXOSPT_THREAD || null : null;
+      const j = jobs.createJob(p.id, { title, prompt, capability: capability || null, toolId: tool || null, requestedBy: threadId ? 'Luồng' : 'Điều phối viên', threadId });
       if (j.status === 'failed') return ok(`Không giao được: ${j.error}`);
       return ok(`Đã giao việc ${j.id} cho ${j.toolLabel} (${j.mode}). Trạng thái: ${jobs.JOB_STATES[j.status]}.${j.status === 'approval' ? ' Việc này cần người dùng duyệt trong NuaXospt.' : ''} Gọi get_job("${j.id}") để xem kết quả; NuaXospt cũng sẽ tự báo khi xong.`);
     }),

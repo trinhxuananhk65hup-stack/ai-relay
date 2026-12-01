@@ -468,3 +468,153 @@ function renderTopStatus() {
       refresh(true);
     } }, busy ? `⏹ Dừng tất cả (${busy})` : '⏹ Dừng tất cả'));
 }
+
+// ---------- 💬 Luồng song song (bố trí kiểu Claude: danh sách cuộc trò chuyện bên trái, nội dung bên phải) ----------
+const T_ICON = { running: '🔵', waiting: '🟠', done: '✅', idle: '⚪️', error: '🔴' };
+const T_LABEL = { running: 'Đang chạy', waiting: 'Chờ bạn', done: 'Xong', idle: 'Không hoạt động', error: 'Lỗi' };
+
+function toolOptions(list, selected) {
+  const cli = list.filter((t) => t.modes.cli);
+  const paste = list.filter((t) => !t.modes.cli && t.modes.paste);
+  return [
+    cli.length ? h('optgroup', { label: 'Chạy nền (CLI) — tự động, dùng gói đã đăng nhập' }, cli.map((t) => h('option', { value: t.id, selected: t.id === selected }, `${t.label}${t.status.state === 'exhausted' ? ' (hết token)' : ''}`))) : null,
+    paste.length ? h('optgroup', { label: 'Dán vào app — dùng gói có sẵn, không tốn API' }, paste.map((t) => h('option', { value: t.id, selected: t.id === selected }, `${t.label}${t.status.state === 'exhausted' ? ' (hết token)' : ''}`))) : null,
+  ];
+}
+
+function newThreadForm(p, T, onDone, compact = false) {
+  const title = h('input', { type: 'text', placeholder: 'Tên luồng / nhiệm vụ, ví dụ: Viết kịch bản tập 3' });
+  const tool = h('select', {}, toolOptions(T.list, T.list.find((t) => t.modes.cli && t.status.state !== 'exhausted')?.id));
+  const model = h('input', { type: 'text', class: 'model-input', placeholder: 'Model (để trống = mặc định)' });
+  const iso = h('input', { type: 'checkbox', checked: p.category === 'code' });
+  const msg = h('textarea', { placeholder: 'Tin nhắn đầu tiên cho luồng này… (có thể để trống)' });
+  msg.style.minHeight = compact ? '70px' : '100px';
+  const create = async () => {
+    const t = await safe(() => R.createThread({ id: p.id, title: title.value || null, toolId: tool.value, model: model.value, isolate: iso.checked, message: msg.value }), 'Đã mở luồng');
+    if (t) onDone(t);
+  };
+  msg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) create(); });
+  return h('div', { class: 'panel new-thread' },
+    h('h3', { text: '➕ Luồng mới' }),
+    h('p', { class: 'muted small-text', text: 'Mỗi luồng là một cuộc trò chuyện riêng với một công cụ, chạy song song với các luồng khác. NuaXospt điều phối và gom kết quả mà không tốn token.' }),
+    title,
+    h('div', { class: 'row', style: 'margin-top:8px' }, tool, model),
+    h('label', { class: 'inline check small-text', title: 'Thư mục chính là kho git: mỗi luồng làm trên một nhánh riêng (git worktree), xong mới gộp — các luồng không giẫm chân nhau' }, iso, ' Làm trong nhánh riêng (git) để chạy song song an toàn'),
+    msg,
+    h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', onclick: create }, 'Mở luồng'), h('span', { class: 'muted small-text', text: '⌘+Enter để mở' })));
+}
+
+async function threadsTab(body, p) {
+  const [list, T] = await Promise.all([R.listThreads(p.id), loadTools()]);
+  if (!$('#view').contains(body)) return;
+  let sel = view.thread && list.some((t) => t.id === view.thread) ? view.thread : null;
+  if (!sel && list.length && view.thread !== 'new') sel = list[0].id;
+  const pick = (tid) => { view = { ...view, thread: tid }; localStorage.setItem('nx-view', JSON.stringify(view)); render(true); };
+  const side = h('div', { class: 'thread-list' },
+    h('button', { class: 'primary small new-btn', onclick: () => pick('new') }, '+ Luồng mới'),
+    list.length ? list.map((t) => h('button', { class: 'thread-item' + (t.id === sel ? ' active' : ''), onclick: () => pick(t.id) },
+      h('div', { class: 'ti-title' }, `${t.busy ? '⏳' : T_ICON[t.status] || '⚪️'} `, h('span', { text: t.title })),
+      h('div', { class: 'muted small-text ti-sub', text: `${t.toolLabel || t.toolId}${t.worktree ? ' · nhánh riêng' : ''}${t.tokens ? ` · ${(t.tokens / 1000).toFixed(1)}k token` : ''}` }))) : h('p', { class: 'muted small-text', text: 'Chưa có luồng nào.' }),
+    list.length > 1 ? h('p', { class: 'muted small-text', text: `${list.filter((t) => t.busy || t.status === 'running').length} đang chạy · ${list.filter((t) => t.status === 'waiting').length} chờ bạn` }) : null);
+  const main = h('div', { class: 'thread-main' });
+  fill(body, h('div', { class: 'threads' }, side, main));
+  if (!sel) {
+    fill(main, newThreadForm(p, T, (t) => pick(t.id)));
+    return;
+  }
+  const { thread: t, messages, busy } = await R.readThread({ id: p.id, tid: sel });
+  if (!$('#view').contains(main)) return;
+  if (t.status === 'done' && !t.seen) R.markThreadSeen({ id: p.id, tid: t.id }).catch(() => {});
+  const toolSel = h('select', { class: 'small-select', title: 'Đổi công cụ cho luồng (bắt đầu phiên mới với công cụ đó)', onchange: (e) => {
+    if (!confirm(`Đổi luồng sang ${e.target.selectedOptions[0].textContent}? Phiên cũ kết thúc, lượt sau gửi kèm lời mở đầu ngắn.`)) { e.target.value = t.toolId; return; }
+    safe(() => R.changeThreadTool({ id: p.id, tid: t.id, toolId: e.target.value }), 'Đã đổi công cụ').then(() => render(true));
+  } }, toolOptions(T.list, t.toolId));
+  const list2 = h('div', { class: 'chat-list' });
+  for (const m of messages) {
+    const b = chatBubble(p, m);
+    if (m.role === 'assistant' && !m.error) b.append(h('button', { class: 'link small-text', onclick: () => safe(() => R.setThreadResult({ id: p.id, tid: t.id, at: m.at }), 'Đã đặt làm kết quả của luồng').then(() => render(true)) }, t.result?.at === m.at ? '📌 Kết quả của luồng' : '📌 Đặt làm kết quả'));
+    list2.append(b);
+  }
+  if (!messages.length) list2.append(h('div', { class: 'chat-empty' }, h('p', { class: 'muted', text: 'Gửi tin nhắn đầu tiên cho luồng này.' })));
+  if (busy) list2.append(h('div', { class: 'bubble assistant typing' }, h('span', { class: 'dots', text: `${t.toolLabel || 'Công cụ'} đang làm` })));
+  const input = h('textarea', { class: 'chat-input', placeholder: busy ? 'Luồng đang chạy… (bạn vẫn có thể mở luồng khác)' : t.mode === 'paste' ? `Nhắn tiếp — NuaXospt sẽ dán vào ${t.toolLabel}` : 'Nhắn cho luồng… (Enter để gửi, Shift+Enter xuống dòng)' });
+  const send = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    input.blur();
+    if (!(await safe(() => R.sendThread({ id: p.id, tid: t.id, text })))) input.value = text;
+    render(true);
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  let reply = null;
+  if (t.mode === 'paste' && t.status === 'waiting') {
+    const txt = h('textarea', { placeholder: `Dán câu trả lời của ${t.toolLabel} vào đây…` });
+    txt.style.minHeight = '60px';
+    reply = h('div', { class: 'dropzone' },
+      h('p', { text: `⬇︎ Chờ câu trả lời từ ${t.toolLabel}: dán chữ, kéo file vào đây, hoặc bấm Tải xuống trong ${t.toolLabel} (NuaXospt tự nhận file trong Downloads).` }),
+      txt,
+      h('div', { class: 'row' },
+        h('button', { class: 'small primary', onclick: () => txt.value.trim() && safe(() => R.submitThreadReply({ id: p.id, tid: t.id, text: txt.value }), 'Đã nhận câu trả lời').then(() => render(true)) }, 'Nộp câu trả lời'),
+        h('button', { class: 'small', onclick: () => safe(() => R.submitThreadReply({ id: p.id, tid: t.id, pick: true }), 'Đã nhận file').then(() => render(true)) }, 'Chọn file…')));
+    reply.addEventListener('dragover', (e) => { e.preventDefault(); reply.classList.add('drop'); });
+    reply.addEventListener('dragleave', () => reply.classList.remove('drop'));
+    reply.addEventListener('drop', (e) => {
+      e.preventDefault();
+      reply.classList.remove('drop');
+      const paths = [...e.dataTransfer.files].map((f) => R.pathForFile(f)).filter(Boolean);
+      if (paths.length) safe(() => R.submitThreadReply({ id: p.id, tid: t.id, paths, text: txt.value }), `Đã nhận ${paths.length} file`).then(() => render(true));
+    });
+  }
+  fill(main,
+    h('div', { class: 'thread-head' },
+      h('h3', { text: t.title, title: 'Bấm để đổi tên', class: 'clickable', onclick: () => renameThreadDialog(p, t) }),
+      h('span', { class: `status s-${{ running: 'working', waiting: 'waiting', done: 'done', idle: 'idle', error: 'failed' }[busy ? 'running' : t.status]}`, text: `${T_ICON[busy ? 'running' : t.status]} ${T_LABEL[busy ? 'running' : t.status]}` }),
+      toolSel,
+      t.worktree ? h('span', { class: 'badge', title: t.worktree, text: `🌿 ${t.branch}` }) : t.isolate ? h('span', { class: 'badge', text: '🌿 nhánh riêng (tạo ở lượt đầu)' }) : null,
+      t.tokens ? h('span', { class: 'muted small-text', text: `${t.tokens.toLocaleString('vi-VN')} token` }) : null,
+      h('div', { class: 'row' },
+        t.worktree ? h('button', { class: 'small primary', title: 'Gộp các thay đổi của nhánh riêng vào thư mục chính (git merge)', onclick: async () => {
+          if (!confirm(`Gộp thay đổi của luồng "${t.title}" vào thư mục chính?`)) return;
+          const r = await safe(() => R.mergeThread({ id: p.id, tid: t.id }));
+          if (r) toast(r.merged ? `Đã gộp ${r.commits} commit vào thư mục chính` : r.note);
+          render(true);
+        } }, 'Gộp vào thư mục chính') : null,
+        t.worktree ? h('button', { class: 'small', onclick: () => confirm('Bỏ nhánh riêng của luồng? (Nhánh git vẫn giữ, lấy lại được)') && safe(() => R.discardWorktree({ id: p.id, tid: t.id }), 'Đã bỏ nhánh riêng').then(() => render(true)) }, 'Bỏ nhánh riêng') : null,
+        h('button', { class: 'small', title: 'Ẩn luồng khỏi danh sách (dữ liệu vẫn giữ)', onclick: () => confirm(`Lưu trữ luồng "${t.title}"?`) && safe(() => R.archiveThread({ id: p.id, tid: t.id }), 'Đã lưu trữ').then(() => { view = { ...view, thread: null }; render(true); }) }, 'Lưu trữ'))),
+    t.note ? h('p', { class: 'muted small-text', text: t.note }) : null,
+    list2,
+    reply,
+    h('div', { class: 'chat-compose' }, input, h('button', { class: 'primary', disabled: busy, onclick: send }, 'Gửi')));
+  list2.scrollTop = list2.scrollHeight;
+}
+
+function renameThreadDialog(p, t) {
+  const inp = h('input', { type: 'text', value: t.title });
+  openModal('Đổi tên luồng', [inp], [
+    h('button', { onclick: closeModal }, 'Huỷ'),
+    h('button', { class: 'primary', onclick: async () => { if (await safe(() => R.renameThread({ id: p.id, tid: t.id, title: inp.value }))) closeModal(); } }, 'Lưu'),
+  ]);
+  inp.focus();
+}
+
+// ---------- 🏁 Kết quả: gom kết quả mọi luồng (0 token) ----------
+async function resultsTab(body, p) {
+  const r = await safe(() => R.collectResults(p.id));
+  if (!r || !$('#view').contains(body)) return;
+  fill(body,
+    h('div', { class: 'panel' },
+      h('div', { class: 'ms-head' }, h('h3', { text: '🏁 Kết quả cuối cùng' }),
+        h('div', { class: 'row' }, h('button', { class: 'primary small', onclick: () => safe(() => R.exportResults(p.id), 'Đã xuất KET-QUA.md') }, 'Xuất báo cáo (KET-QUA.md)'))),
+      h('p', { class: 'muted small-text', text: `NuaXospt gom kết quả của ${r.threads.length} luồng và ${r.files.length} file tài nguyên bằng luật, không gọi AI (0 token). Tổng token các luồng đã dùng: ${r.totalTokens.toLocaleString('vi-VN')}. Kết quả mỗi luồng là câu trả lời cuối (hoặc câu bạn ghim 📌).` })),
+    r.threads.map((t) => h('section', { class: 'panel' },
+      h('div', { class: 'ms-head' },
+        h('h3', { text: t.title }),
+        h('span', { class: `status s-${{ running: 'working', waiting: 'waiting', done: 'done', idle: 'idle', error: 'failed' }[t.status] || 'idle'}`, text: `${T_ICON[t.status] || ''} ${T_LABEL[t.status] || t.status}` }),
+        h('span', { class: 'muted small-text', text: `${t.tool} · ${t.tokens.toLocaleString('vi-VN')} token` }),
+        h('div', { class: 'row' }, h('button', { class: 'small', onclick: () => go({ ...view, tab: 'threads', thread: t.id }) }, 'Mở luồng'))),
+      t.branch ? h('p', { class: 'small-text state-reason', text: `🌿 Thay đổi đang ở nhánh riêng ${t.branch}, chưa gộp vào thư mục chính.` }) : null,
+      t.result?.text ? mdLite(t.result.text, p) : h('p', { class: 'muted small-text', text: 'Chưa có kết quả.' }))),
+    r.files.length ? h('section', { class: 'panel' }, h('h3', { text: 'File tài nguyên' }),
+      h('ul', { class: 'plain small-text' }, r.files.map((f) => h('li', {}, h('button', { class: 'link', onclick: () => R.openPath({ id: p.id, file: f.file }) }, f.file.split('/').pop()), h('span', { class: 'muted', text: ` · ${f.from}` }))))) : null);
+}

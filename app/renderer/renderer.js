@@ -167,7 +167,7 @@ function renderSidebar() {
       ps.map((p) => item(
         h('span', { class: 'nav-name', title: p.state?.reason || '' }, s === 'idle' ? '' : `${STATUS_ICON[s]} `, p.name),
         view.name === 'project' && view.id === p.id,
-        () => go({ name: 'project', id: p.id, tab: view.id === p.id ? view.tab : 'chat' }),
+        () => go({ name: 'project', id: p.id, tab: view.id === p.id ? view.tab : 'threads' }),
         p.tasks?.total ? h('span', { class: 'count', text: `${p.tasks.percent}%` }) : null)),
     ]),
   );
@@ -197,7 +197,7 @@ function homeView() {
 
 function projectTile(p) {
   const owner = acc(p.ownerAccountId);
-  return h('article', { class: 'tile', onclick: () => go({ name: 'project', id: p.id, tab: 'chat' }) },
+  return h('article', { class: 'tile', onclick: () => go({ name: 'project', id: p.id, tab: 'threads' }) },
     h('div', { class: 'tile-head' },
       h('h3', { text: p.name }),
       stateChip(p)),
@@ -232,11 +232,11 @@ function aiView() {
 }
 
 // ---------- Trang một dự án ----------
-const TABS = [['chat', '💬 Chat'], ['overview', 'Tổng quan'], ['tasks', 'Công việc'], ['jobs', 'Việc con'], ['assets', 'Tài nguyên'], ['files', 'Thư mục & file'], ['history', 'Lịch sử'], ['docs', 'Nhật ký & bàn giao']];
+const TABS = [['threads', '💬 Luồng'], ['results', '🏁 Kết quả'], ['overview', 'Tổng quan'], ['tasks', 'Công việc'], ['jobs', 'Việc con'], ['assets', 'Tài nguyên'], ['files', 'Thư mục & file'], ['history', 'Lịch sử'], ['docs', 'Nhật ký & bàn giao']];
 let folderCache = { id: null, at: 0, data: null };
 
 function projectPage(el, p) {
-  const tab = TABS.some(([k]) => k === view.tab) ? view.tab : 'chat';
+  const tab = TABS.some(([k]) => k === view.tab) ? view.tab : 'threads';
   const owner = acc(p.ownerAccountId);
   // Mở xem dự án vừa xong phiên: chuyển về "Không hoạt động" (như đã đọc).
   if (stateOf(p) === 'done') R.markSeen(p.id).catch(() => {});
@@ -270,9 +270,10 @@ function projectPage(el, p) {
         moveSel)),
     h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('button', { class: 'small' + (k === tab ? ' active' : ''), onclick: () => go({ ...view, tab: k }) }, label,
       k === 'jobs' && p.openJobs ? h('span', { class: 'tab-count', text: String(p.openJobs) }) : null,
-      k === 'chat' && p.chatBusy ? h('span', { class: 'tab-count', text: '…' }) : null))),
+      k === 'threads' && p.threadsRunning ? h('span', { class: 'tab-count', text: `${p.threadsRunning} chạy` }) : null))),
     body));
-  if (tab === 'chat') chatTab(body, p);
+  if (tab === 'threads') threadsTab(body, p);
+  else if (tab === 'results') resultsTab(body, p);
   else if (tab === 'jobs') jobsTab(body, p);
   else if (tab === 'assets') assetsTab(body, p);
   else if (tab === 'history') historyTab(body, p);
@@ -814,7 +815,7 @@ function projectDialog(p = null) {
       if (!r) return;
       const ids = [...linkBox.querySelectorAll('input:checked')].map((i) => i.value);
       if (others.length) await safe(() => R.setLinks({ id: r.id, ids }));
-      if (!p) view = { name: 'project', id: r.id, tab: 'chat' };
+      if (!p) view = { name: 'project', id: r.id, tab: 'threads', thread: 'new' };
       closeModal();
     } }, p ? 'Lưu' : 'Tạo dự án'),
   ]);

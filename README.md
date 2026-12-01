@@ -2,6 +2,14 @@
 
 **Trung tâm điều phối dự án trên Mac.** Bạn chỉ chat với NuaXospt; Điều phối viên (một AI chạy nền, dùng gói AI bạn đã đăng nhập) đọc dự án, tự làm phần code/viết trong thư mục dự án, và giao việc con cho công cụ khác (ví dụ ChatGPT vẽ ảnh, Gemini tạo video…), rồi dùng kết quả để làm tiếp tới sản phẩm cuối cùng. Hết token thì NuaXospt gợi ý công cụ thay thế và chờ bạn xác nhận.
 
+## v0.6: Luồng song song (bố trí kiểu Claude)
+
+- Mỗi dự án có nhiều **luồng** (cuộc trò chuyện) chạy **song song**, danh sách bên trái như Claude. Mỗi luồng giao cho một công cụ: CLI chạy nền (Antigravity CLI, Claude Code, Codex, Gemini CLI) hoặc dán vào app (ChatGPT, Gemini, Claude Desktop — dùng gói có sẵn, không tốn API).
+- **Nhánh riêng (git worktree)** cho từng luồng: các luồng sửa code cùng lúc không giẫm chân nhau; xong bấm **Gộp vào thư mục chính** (dừng lại nếu có xung đột, không tự sửa).
+- **🏁 Kết quả**: NuaXospt gom câu trả lời cuối (hoặc câu ghim 📌) của mọi luồng + file tài nguyên thành báo cáo `KET-QUA.md` — **bằng luật, 0 token**.
+- **Tiết kiệm token**: NuaXospt không dùng AI để điều phối; lượt đầu của luồng chỉ gửi lời mở đầu ngắn (dưới 2.000 ký tự), các lượt sau chỉ gửi tin nhắn mới (tiếp tục phiên); AI tự đọc thêm qua cầu nối khi cần. Mỗi luồng hiện số token đã dùng.
+- Việc con do một luồng giao sẽ báo kết quả về đúng luồng đó.
+
 ## Có gì trong v0.5
 
 | Phần | Làm gì |
