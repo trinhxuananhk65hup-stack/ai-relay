@@ -173,6 +173,10 @@ function renderSidebar() {
         () => go({ name: 'project', id: p.id, tab: view.id === p.id ? view.tab : 'overview' }),
         p.tasks?.total ? h('span', { class: 'count', text: `${p.tasks.percent}%` }) : null)),
     ]),
+    h('footer', { class: 'sidebar-credit' },
+      h('div', { class: 'credit-brand', text: 'NuaXospt™ © Trịnh Xuân Anh' }),
+      h('div', { text: 'ĐT: 0838801992' }),
+      h('div', { text: 'trinhxuananhk65hup@gmail.com' })),
   );
 }
 
@@ -1098,6 +1102,8 @@ function settingsDialog() {
     h('h3', { text: 'Dùng chung giữa các dự án' }),
     h('p', { class: 'muted small-text', text: 'Ghi chú chung (thông tin kênh, thương hiệu, phong cách…) được đưa vào ngữ cảnh của mọi dự án. Muốn một dự án đọc thông tin của dự án khác, mở dự án đó, bấm Sửa và chọn ở mục "Liên kết với dự án".' }),
     h('button', { class: 'small', onclick: () => R.openShared() }, 'Sửa ghi chú chung'),
+    h('h3', { text: 'Thương hiệu & Bản quyền' }),
+    h('p', { class: 'muted small-text', text: 'NuaXospt™ — Thương hiệu và bản quyền phần mềm thuộc về Trịnh Xuân Anh · ĐT: 0838801992 · Email: trinhxuananhk65hup@gmail.com' }),
   ], [
     h('button', { onclick: () => R.openHome() }, 'Mở thư mục dữ liệu'),
     h('button', { onclick: () => safe(() => R.runDailyNow(), 'Đã chụp lại tất cả dự án').then(refresh) }, 'Chụp ngay'),

@@ -1225,6 +1225,12 @@ if (!app.requestSingleInstanceLock()) {
     if (app.isReady()) showWindow();
   });
   app.whenReady().then(() => {
+    app.setAboutPanelOptions({
+      applicationName: 'NuaXospt™',
+      applicationVersion: app.getVersion(),
+      copyright: '© Trịnh Xuân Anh · 0838801992 · trinhxuananhk65hup@gmail.com',
+      credits: 'NuaXospt™ — Thương hiệu & bản quyền thuộc về Trịnh Xuân Anh\nĐT: 0838801992 · Email: trinhxuananhk65hup@gmail.com',
+    });
     const rendererIcon = path.join(here, 'renderer', 'icon.png');
     if (process.platform === 'darwin' && app.dock && fs.existsSync(rendererIcon)) {
       const img = nativeImage.createFromPath(rendererIcon);

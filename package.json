@@ -1,6 +1,6 @@
 {
   "name": "nuaxospt",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "Trung tâm điều phối dự án: chat một nơi, giao việc cho nhiều công cụ AI, sao lưu và khôi phục",
   "type": "module",
   "main": "app/main.mjs",
@@ -20,10 +20,14 @@
     "electron": "45.5.0",
     "electron-builder": "26.18.0"
   },
-  "author": "NuaXospt",
+  "author": {
+    "name": "Trịnh Xuân Anh",
+    "email": "trinhxuananhk65hup@gmail.com"
+  },
   "build": {
     "appId": "io.github.nuaxospt",
     "productName": "NuaXospt",
+    "copyright": "NuaXospt™ © Trịnh Xuân Anh · 0838801992 · trinhxuananhk65hup@gmail.com",
     "asar": false,
     "directories": {
       "output": "dist"

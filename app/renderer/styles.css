@@ -347,3 +347,14 @@ pre.diff .hunk { color: #2563eb; }
 .star-btn.active { color: #d97706; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .api-search { width: 200px !important; padding: 4px 8px !important; font-size: 12.5px; }
+h1 .tm { font-size: 11px; font-weight: 600; color: var(--muted); margin-left: 2px; }
+.sidebar-credit {
+  margin-top: auto;
+  padding: 12px 10px 4px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  word-break: break-word;
+}
+.sidebar-credit .credit-brand { font-weight: 600; color: var(--ink); }
