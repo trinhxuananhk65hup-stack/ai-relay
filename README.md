@@ -116,3 +116,6 @@ Cấu trúc mã:
 - `app/`: giao diện Electron.
 
 Ý tưởng được học từ [claude-handoff](https://github.com/REMvisual/claude-handoff), [dbk-handoff](https://github.com/DBinK/dbk-handoff), [claude-mem](https://github.com/thedotmack/claude-mem), [cc-switch](https://github.com/farion1231/cc-switch), [ccswap](https://github.com/errhythm/ccswap) và [claude-code-trace](https://github.com/delexw/claude-code-trace).
+
+### Một email, nhiều con AI
+Bấm **+ Tài khoản**, nhập email đăng nhập và tự đặt **tên con AI** (ví dụ "Claude Ultra", "ChatGPT Plus", "Gemini"). Cùng một email có thể thêm nhiều lần, mỗi lần một con AI; mỗi con là một cột riêng, đặt cạnh nhau. NuaXospt tự chọn cách kết nối theo tên (Claude, ChatGPT, Codex…), bạn có thể đổi. Tài khoản cũ vẫn giữ nguyên, bấm ✎ để đặt tên con AI.

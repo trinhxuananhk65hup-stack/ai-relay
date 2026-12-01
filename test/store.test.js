@@ -25,6 +25,26 @@ test('tài khoản: thêm, trùng tên, xoá', () => {
   assert.equal(store.listAccounts().length, 1);
 });
 
+test('tài khoản: một email nhiều con AI, giữ được dữ liệu cũ', () => {
+  const c = store.addAccount({ email: 'a@gmail.com', aiName: 'Claude Ultra', kind: 'claude-desktop' });
+  const g = store.addAccount({ email: 'a@gmail.com', aiName: 'ChatGPT Plus', kind: 'chatgpt' });
+  assert.notEqual(c.id, g.id);
+  assert.equal(c.name, 'Claude Ultra · a@gmail.com');
+  const ids = store.listAccounts().map((x) => x.id);
+  assert.equal(ids.indexOf(g.id), ids.indexOf(c.id) + 1);
+  assert.equal(store.updateAccount(g.id, { aiName: 'Gemini', kind: 'other' }).name, 'Gemini · a@gmail.com');
+  assert.throws(() => store.updateAccount(g.id, { email: '', aiName: '' }));
+  // bản cũ chỉ có name
+  const cfg = store.loadConfig();
+  cfg.accounts.push({ id: 'cu', name: 'old@gmail.com', kind: 'claude-desktop', note: '' });
+  store.saveConfig(cfg);
+  const old = store.getAccount('cu');
+  assert.equal(old.email, 'old@gmail.com');
+  assert.equal(old.name, 'old@gmail.com');
+  assert.equal(store.updateAccount('cu', { email: 'old@gmail.com', aiName: 'Claude' }).name, 'Claude · old@gmail.com');
+  for (const id of [c.id, g.id, 'cu']) store.removeAccount(id);
+});
+
 test('dự án: tạo, tìm theo tên có dấu, file mặc định', () => {
   const acc = store.listAccounts()[0];
   const p = store.createProject({ name: 'Kênh Video Ẩm Thực', goal: 'Làm 30 video ngắn', ownerAccountId: acc.id });

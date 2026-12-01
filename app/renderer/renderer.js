@@ -126,7 +126,7 @@ function column(a) {
   const projects = S.projects.filter((p) => (a ? p.ownerAccountId === a.id : !p.ownerAccountId || !acc(p.ownerAccountId)));
   const meta = [];
   if (a) {
-    meta.push(h('span', { class: 'badge', text: kindLabel(a.kind) }));
+    if (a.aiName) meta.push(h('span', { class: 'badge', title: 'Cách NuaXospt kết nối', text: kindLabel(a.kind) }));
     if (hasBridge(a)) {
       const ok = S.integrations[a.kind]?.installed;
       meta.push(h('span', { class: 'badge ' + (ok ? 'ok' : 'warn'), text: ok ? 'Đã cài cầu nối' : 'Chưa cài cầu nối' }));
@@ -150,7 +150,10 @@ function column(a) {
   const col = h('section', { class: 'column', 'data-account': a ? a.id : '' },
     h('div', { class: 'col-head' },
       h('div', { class: 'col-title' },
-        h('h2', { text: a ? a.name : 'Chưa gán tài khoản', title: a?.note || '' }),
+        a ? h('div', { class: 'col-name', title: [a.name, a.note].filter(Boolean).join('\n') },
+          h('h2', { text: a.aiName || kindLabel(a.kind) }),
+          a.email ? h('div', { class: 'col-email', text: a.email }) : null)
+          : h('h2', { text: 'Chưa gán tài khoản' }),
         a ? h('div', { class: 'row' },
           ['claude-desktop', 'chatgpt', 'codex'].includes(a.kind) ? h('button', { class: 'small', title: 'Mở ứng dụng', onclick: () => R.openAiApp(a.kind) }, 'Mở') : null,
           h('button', { class: 'small', title: 'Sửa tài khoản', onclick: () => accountDialog(a) }, '✎')) : null),
@@ -221,10 +224,33 @@ async function toggleNearLimit(a) {
 }
 
 // ---------- tài khoản ----------
+// Đoán cách kết nối từ tên con AI người dùng gõ.
+function guessKind(aiName) {
+  const s = String(aiName || '').toLowerCase();
+  if (/claude\s*code/.test(s)) return 'claude-code';
+  if (/codex/.test(s)) return 'codex';
+  if (/claude/.test(s)) return 'claude-desktop';
+  if (/chat\s*gpt|gpt|openai/.test(s)) return 'chatgpt';
+  return s.trim() ? 'other' : null;
+}
+const AI_SUGGESTIONS = ['Claude', 'Claude Code', 'ChatGPT', 'Codex', 'Gemini', 'Grok', 'Perplexity', 'Copilot', 'DeepSeek'];
+
 function accountDialog(a = null) {
-  const name = h('input', { type: 'text', value: a?.name || '', placeholder: 'Ví dụ: Claude A (công việc)' });
+  const emails = [...new Set(S.accounts.map((x) => x.email).filter(Boolean))];
+  const email = h('input', { type: 'text', value: a ? a.email || '' : '', placeholder: 'Ví dụ: umibiovietnam@gmail.com', list: 'nx-emails' });
+  const aiName = h('input', { type: 'text', value: a?.aiName || '', placeholder: 'Ví dụ: Claude Ultra, ChatGPT Plus, Gemini…', list: 'nx-ai-names' });
   const kind = h('select', {}, Object.entries(S.kinds).map(([k, v]) => h('option', { value: k, selected: a?.kind === k }, v.label)));
-  const note = h('input', { type: 'text', value: a?.note || '', placeholder: 'Ví dụ: email đăng nhập, gói Pro…' });
+  let kindTouched = !!a;
+  kind.addEventListener('change', () => (kindTouched = true));
+  aiName.addEventListener('input', () => {
+    const g = guessKind(aiName.value);
+    if (g && !kindTouched) kind.value = g;
+  });
+  const lists = [
+    h('datalist', { id: 'nx-emails' }, emails.map((e) => h('option', { value: e }))),
+    h('datalist', { id: 'nx-ai-names' }, AI_SUGGESTIONS.map((e) => h('option', { value: e }))),
+  ];
+  const note = h('input', { type: 'text', value: a?.note || '', placeholder: 'Ví dụ: gói Pro, ngày gia hạn…' });
   const foot = [];
   if (a) {
     foot.push(h('button', { onclick: async () => {
@@ -235,17 +261,19 @@ function accountDialog(a = null) {
   }
   foot.push(h('button', { onclick: closeModal }, 'Huỷ'));
   foot.push(h('button', { class: 'primary', onclick: async () => {
-    const data = { name: name.value, kind: kind.value, note: note.value };
+    const data = { email: email.value, aiName: aiName.value, kind: kind.value, note: note.value };
     const r = await safe(() => (a ? R.updateAccount({ id: a.id, patch: data }) : R.addAccount(data)), a ? 'Đã lưu' : 'Đã thêm tài khoản');
     if (r) closeModal();
   } }, a ? 'Lưu' : 'Thêm'));
   openModal(a ? 'Sửa tài khoản' : 'Thêm tài khoản', [
     h('p', { class: 'muted small-text', text: 'NuaXospt không đăng nhập hộ và không lưu mật khẩu. Đây chỉ là nhãn để bạn biết dự án đang ở tài khoản nào; bạn vẫn tự đăng nhập trong từng app.' }),
-    h('label', {}, 'Tên tài khoản'), name,
-    h('label', {}, 'Loại ứng dụng'), kind,
+    h('label', {}, 'Email đăng nhập ', h('span', { class: 'hint', text: '(một email có thể thêm nhiều lần, mỗi lần một con AI)' })), email,
+    h('label', {}, 'Tên con AI ', h('span', { class: 'hint', text: '(bạn tự đặt, ví dụ "Claude Ultra")' })), aiName,
+    h('label', {}, 'Cách NuaXospt kết nối ', h('span', { class: 'hint', text: '(tự chọn theo tên con AI, có thể đổi)' })), kind,
+    lists,
     h('label', {}, 'Ghi chú ', h('span', { class: 'hint', text: '(không bắt buộc)' })), note,
   ], foot);
-  name.focus();
+  (a ? aiName : email).focus();
 }
 
 // ---------- dự án ----------

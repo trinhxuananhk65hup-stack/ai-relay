@@ -87,6 +87,12 @@ export function loadConfig() {
   ensureDir(relayHome());
   const cfg = { ...DEFAULT_CONFIG, ...readJson(configPath(), {}) };
   if (!Array.isArray(cfg.accounts)) cfg.accounts = [];
+  // Tài khoản tạo từ bản cũ chỉ có "name": coi đó là email, chưa đặt tên con AI.
+  for (const a of cfg.accounts) {
+    if (a.email === undefined) a.email = a.name || '';
+    if (a.aiName === undefined) a.aiName = '';
+    if (!a.name) a.name = accountDisplayName(a);
+  }
   return cfg;
 }
 
@@ -109,15 +115,32 @@ export function listAccounts() {
   return loadConfig().accounts;
 }
 
-export function addAccount({ name, kind, note = '' }) {
-  if (!name || !String(name).trim()) throw new Error('Cần đặt tên tài khoản');
+/** Tên hiển thị: "<tên con AI> · <email>" (một email có thể mua nhiều con AI khác nhau). */
+export function accountDisplayName({ email, aiName }) {
+  const e = String(email || '').trim();
+  const ai = String(aiName || '').trim();
+  return ai && e ? `${ai} · ${e}` : ai || e;
+}
+
+export function addAccount({ name, email, aiName = '', kind, note = '' }) {
+  email = String(email || name || '').trim();
+  aiName = String(aiName || '').trim();
+  if (!email && !aiName) throw new Error('Cần nhập email (tài khoản đăng nhập) hoặc tên con AI');
   if (!ACCOUNT_KINDS[kind]) throw new Error(`Loại tài khoản không hợp lệ: ${kind}`);
   const cfg = loadConfig();
-  let id = slugify(name);
+  const display = accountDisplayName({ email, aiName });
+  const base = slugify(display);
+  let id = base;
   let i = 2;
-  while (cfg.accounts.some((a) => a.id === id)) id = `${slugify(name)}-${i++}`;
-  const acc = { id, name: String(name).trim(), kind, note };
-  cfg.accounts.push(acc);
+  while (cfg.accounts.some((a) => a.id === id)) id = `${base}-${i++}`;
+  const acc = { id, name: display, email, aiName, kind, note };
+  // Đặt cạnh các con AI khác của cùng email để dễ nhìn.
+  let at = -1;
+  cfg.accounts.forEach((a, idx) => {
+    if (email && a.email && a.email.toLowerCase() === email.toLowerCase()) at = idx;
+  });
+  if (at >= 0) cfg.accounts.splice(at + 1, 0, acc);
+  else cfg.accounts.push(acc);
   saveConfig(cfg);
   return acc;
 }
@@ -126,7 +149,11 @@ export function updateAccount(id, patch) {
   const cfg = loadConfig();
   const acc = cfg.accounts.find((a) => a.id === id);
   if (!acc) throw new Error(`Không tìm thấy tài khoản ${id}`);
-  if (patch.name) acc.name = String(patch.name).trim();
+  if (patch.email !== undefined) acc.email = String(patch.email).trim();
+  if (patch.aiName !== undefined) acc.aiName = String(patch.aiName).trim();
+  if (patch.name && patch.email === undefined && patch.aiName === undefined) acc.email = String(patch.name).trim();
+  if (!acc.email && !acc.aiName) throw new Error('Cần nhập email hoặc tên con AI');
+  acc.name = accountDisplayName(acc);
   if (patch.note !== undefined) acc.note = patch.note;
   if (patch.kind) {
     if (!ACCOUNT_KINDS[patch.kind]) throw new Error('Loại tài khoản không hợp lệ');
