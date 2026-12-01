@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Cầu nối MCP "ai-relay": cho Claude Desktop, Claude Code, Codex đọc và ghi bộ nhớ dự án trên máy.
+// Cầu nối MCP "nuaxospt": cho Claude Desktop, Claude Code, Codex đọc và ghi bộ nhớ dự án trên máy.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -7,10 +7,11 @@ import { pathToFileURL } from 'node:url';
 import * as store from '../core/store.js';
 import { projectContextForAgent } from '../core/handoff.js';
 
-const INSTRUCTIONS = `AI Relay lưu bộ nhớ dự án trên máy người dùng để nhiều tài khoản/ứng dụng AI làm tiếp cùng một dự án.
+const INSTRUCTIONS = `NuaXospt lưu bộ nhớ dự án trên máy người dùng để nhiều tài khoản/ứng dụng AI làm tiếp cùng một dự án.
 - Khi người dùng nói "tiếp tục dự án X" hoặc nhắc tới một dự án: gọi get_project_context, tóm tắt hiện trạng, chờ xác nhận rồi mới làm.
 - KHÔNG ghi liên tục trong lúc làm (để tiết kiệm lượt dùng). Chỉ gọi write_handoff khi: người dùng yêu cầu bàn giao/chuyển tài khoản, hoặc bạn thấy cảnh báo sắp hết lượt dùng/sắp chạm giới hạn phiên.
 - Bản bàn giao phải đủ để AI khác làm tiếp mà không cần đọc lại cuộc trò chuyện: ghi cụ thể tên file, thông số, việc đang dở, và những cách đã thử thất bại.
+- Cần thông tin từ dự án khác: get_project_context với id dự án đó, hoặc search_projects. Dự án đã liên kết tự hiện phần tóm tắt.
 - Nội dung quan trọng chưa nằm trong file nào (kịch bản, prompt, code) thì lưu bằng save_file trước khi bàn giao.`;
 
 const ok = (text) => ({ content: [{ type: 'text', text }] });
@@ -24,12 +25,12 @@ const wrap = (fn) => async (args) => {
 };
 
 export function createServer() {
-  const server = new McpServer({ name: 'ai-relay', version: '0.1.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'nuaxospt', version: '0.1.0' }, { instructions: INSTRUCTIONS });
   const strList = z.array(z.string()).optional();
 
   server.registerTool(
     'list_projects',
-    { description: 'Liệt kê các dự án trong AI Relay, kèm tài khoản đang phụ trách và thời điểm bàn giao gần nhất.', inputSchema: {} },
+    { description: 'Liệt kê các dự án trong NuaXospt, kèm tài khoản đang phụ trách và thời điểm bàn giao gần nhất.', inputSchema: {} },
     wrap(async () => {
       const ps = store.listProjects();
       if (!ps.length) return ok('Chưa có dự án nào. Dùng create_project để tạo.');
@@ -79,7 +80,7 @@ export function createServer() {
       const p = store.requireProject(a.project);
       const updated = store.writeHandoff(p.id, a, a.agent || 'AI');
       const pending = updated.pendingHandoff
-        ? ` Dự án đang chờ chuyển sang "${store.getAccount(updated.pendingHandoff.toAccountId)?.name || '?'}"; người dùng sẽ hoàn tất trong app AI Relay.`
+        ? ` Dự án đang chờ chuyển sang "${store.getAccount(updated.pendingHandoff.toAccountId)?.name || '?'}"; người dùng sẽ hoàn tất trong app NuaXospt.`
         : '';
       return ok(`Đã ghi bàn giao cho "${p.name}" vào ${store.projectPaths(p.id).state}.${pending}`);
     }),
@@ -88,7 +89,7 @@ export function createServer() {
   server.registerTool(
     'create_project',
     {
-      description: 'Tạo dự án mới trong AI Relay.',
+      description: 'Tạo dự án mới trong NuaXospt.',
       inputSchema: {
         name: z.string(),
         goal: z.string().optional(),
@@ -137,6 +138,46 @@ export function createServer() {
       else if (kind === 'tried_failed') store.addDecisions(p.id, { triedFailed: [text] });
       else store.appendLog(p.id, text, 'AI');
       return ok('Đã ghi.');
+    }),
+  );
+
+  server.registerTool(
+    'search_projects',
+    {
+      description: 'Tìm thông tin trong TẤT CẢ dự án (mục tiêu, bàn giao, quyết định, tên file), không phân biệt dấu. Dùng khi cần thông tin từ dự án khác.',
+      inputSchema: { query: z.string().describe('Từ khoá') },
+    },
+    wrap(async ({ query }) => {
+      const r = store.searchProjects(query);
+      if (!r.length) return ok(`Không thấy "${query}" trong dự án nào.`);
+      return ok(r.map((p) => [`- ${p.name} (id: ${p.id})${p.goal ? ': ' + p.goal : ''}`, ...p.hits.map((h) => `    [${h.source}] ${h.text}`)].join('\n')).join('\n') +
+        '\nGọi get_project_context với id để đọc đầy đủ.');
+    }),
+  );
+
+  server.registerTool(
+    'link_projects',
+    {
+      description: 'Liên kết (hoặc bỏ liên kết) hai dự án. Dự án đã liên kết sẽ tự có phần tóm tắt của nhau trong get_project_context.',
+      inputSchema: { project: z.string(), other: z.string(), unlink: z.boolean().optional() },
+    },
+    wrap(async ({ project, other, unlink }) => {
+      const a = store.requireProject(project);
+      const b = store.requireProject(other);
+      store.linkProjects(a.id, b.id, !unlink);
+      return ok(`${unlink ? 'Đã bỏ liên kết' : 'Đã liên kết'} "${a.name}" và "${b.name}".`);
+    }),
+  );
+
+  server.registerTool(
+    'add_shared_note',
+    {
+      description: 'Ghi một thông tin dùng chung cho MỌI dự án (ví dụ thông tin kênh, phong cách thương hiệu). Chỉ dùng khi người dùng yêu cầu.',
+      inputSchema: { text: z.string() },
+    },
+    wrap(async ({ text }) => {
+      store.appendSharedNote(text);
+      return ok('Đã ghi vào ghi chú chung.');
     }),
   );
 

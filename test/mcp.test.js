@@ -30,7 +30,7 @@ const call = async (name, args = {}) => {
 test('liệt kê công cụ và hướng dẫn', async () => {
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ['add_note', 'create_project', 'get_project_context', 'list_projects', 'read_file', 'save_file', 'write_handoff']);
+  assert.deepEqual(names, ['add_note', 'add_shared_note', 'create_project', 'get_project_context', 'link_projects', 'list_projects', 'read_file', 'save_file', 'search_projects', 'write_handoff']);
   assert.match(client.getInstructions(), /KHÔNG ghi liên tục/);
 });
 
@@ -55,4 +55,12 @@ test('lỗi rõ ràng khi sai tên dự án', async () => {
   const r = await call('get_project_context', { project: 'không có' });
   assert.equal(r.isError, true);
   assert.match(r.text, /Không tìm thấy dự án/);
+});
+
+test('liên kết và tìm giữa các dự án qua MCP', async () => {
+  await call('create_project', { name: 'Thương hiệu', goal: 'Logo và màu' });
+  await call('add_note', { project: 'thuong-hieu', text: 'Màu chính cam #E85D04', kind: 'decision' });
+  assert.match((await call('link_projects', { project: 'phim-hoat-hinh-ngan', other: 'thuong-hieu' })).text, /Đã liên kết/);
+  assert.match((await call('search_projects', { query: 'mau chinh cam' })).text, /thuong-hieu/);
+  assert.match((await call('get_project_context', { project: 'phim-hoat-hinh-ngan' })).text, /Dự án liên quan[\s\S]*Thương hiệu/);
 });

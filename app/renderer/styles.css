@@ -156,3 +156,6 @@ pre.prompt {
   padding: 10px 16px; border-radius: 10px; box-shadow: var(--shadow); max-width: 80vw; z-index: 10;
 }
 .toast.error { background: #b91c1c; color: #fff; }
+
+.links { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+label.check { font-weight: 400; margin: 0; }

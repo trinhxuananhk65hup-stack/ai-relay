@@ -1,4 +1,4 @@
-// Tiến trình chính của app AI Relay (Electron).
+// Tiến trình chính của app NuaXospt (Electron).
 import { app, BrowserWindow, ipcMain, clipboard, shell, dialog, Notification } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -9,9 +9,11 @@ import * as handoff from '../core/handoff.js';
 import { usageStatus } from '../core/sessions.js';
 import * as integ from '../core/integrations.js';
 import { relayHome } from '../core/paths.js';
+import { autoSaveTick } from '../core/autosave.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win = null;
+let autoSave = { active: false, reason: '', lastRunAt: null, lastSavedAt: null, saved: [] };
 
 // Lệnh để Claude Desktop / Claude Code / Codex chạy cầu nối MCP: chính app này ở chế độ Node.
 function mcpLaunch() {
@@ -67,6 +69,7 @@ function fullState() {
       openAtLogin: app.getLoginItemSettings().openAtLogin,
     },
     usage,
+    autoSave,
     integrations: integ.integrationStatus(),
     appPath: app.getAppPath(),
     runningFromDmg: app.getAppPath().startsWith('/Volumes/'),
@@ -117,7 +120,7 @@ const handlers = {
   autoDigest: (id) => {
     const f = handoff.buildAutoDigest(id);
     if (!f) throw new Error('Không tìm thấy phiên Claude Code/Codex nào cho thư mục làm việc của dự án này.');
-    store.appendLog(id, 'Dựng tóm tắt tự động từ lịch sử trên máy', 'AI Relay');
+    store.appendLog(id, 'Dựng tóm tắt tự động từ lịch sử trên máy', 'NuaXospt');
     return f;
   },
   completeMove: (id) => {
@@ -139,6 +142,9 @@ const handlers = {
     return store.updateSettings(patch);
   },
   runDailyNow: () => handoff.runDaily({ force: true }),
+  autoSaveNow: () => runAutoSave(true),
+  setLinks: ({ id, ids }) => store.setLinks(id, ids),
+  openShared: () => shell.openPath(store.sharedNotesPath()),
 };
 
 for (const [name, fn] of Object.entries(handlers)) {
@@ -162,25 +168,36 @@ function notify(key, title, body) {
   n.show();
 }
 
+// Từ ngưỡng (mặc định 95%) trở đi: tự lưu liên tục mỗi nhịp nếu có lời nhắn mới. Không tốn token.
+function runAutoSave(force) {
+  const r = autoSaveTick({ force });
+  const wasActive = autoSave.active;
+  autoSave = {
+    active: r.active && !force ? true : force ? autoSave.active : false,
+    reason: r.reason,
+    threshold: r.threshold,
+    lastRunAt: new Date().toISOString(),
+    lastSavedAt: r.saved.length ? new Date().toISOString() : autoSave.lastSavedAt,
+    saved: r.saved.length ? r.saved : autoSave.saved,
+  };
+  if (r.active && !force && !wasActive) {
+    notify(`autosave-${store.today()}-${r.reason}`, 'NuaXospt bắt đầu tự lưu liên tục',
+      `${r.reason}. Các dự án đang làm sẽ được lưu mỗi 2 phút, không tốn token.`);
+  }
+  return r;
+}
+
 function tick() {
   try {
     const r = handoff.runDaily();
-    if (r.ran) notify(`daily-${store.today()}`, 'AI Relay đã chụp lại dự án', `${r.results.length} dự án đã được lưu bản chụp hôm nay (không tốn token).`);
+    if (r.ran) notify(`daily-${store.today()}`, 'NuaXospt đã chụp lại dự án', `${r.results.length} dự án đã được lưu bản chụp hôm nay (không tốn token).`);
   } catch (e) {
     console.error('Chụp hằng ngày lỗi:', e);
   }
   try {
-    const cfg = store.loadConfig();
-    const u = usageStatus(cfg.usageThreshold);
-    if (u.codex?.nearLimit) {
-      notify(`codex-${u.codex.primary?.resetsAt || u.codex.at}`, 'Codex sắp hết lượt',
-        `Đã dùng ${Math.round(u.codex.maxPercent)}%. Mở AI Relay để bàn giao dự án trước khi bị cắt.`);
-    }
-    for (const w of u.claudeCode.warnings) {
-      notify(`cc-${w.sessionId}-${w.at}`, 'Claude Code sắp hết lượt', 'Mở AI Relay để bàn giao dự án trước khi bị cắt.');
-    }
+    runAutoSave(false);
   } catch (e) {
-    console.error('Đọc mức dùng lỗi:', e);
+    console.error('Tự lưu lỗi:', e);
   }
   win?.webContents.send('relay:changed');
 }
@@ -191,7 +208,7 @@ function createWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 600,
-    title: 'AI Relay',
+    title: 'NuaXospt',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     backgroundColor: '#f6f5f2',
     webPreferences: {

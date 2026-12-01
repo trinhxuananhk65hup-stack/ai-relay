@@ -1,4 +1,4 @@
-// Kho dữ liệu dự án của AI Relay: tài khoản, dự án, bàn giao, nhật ký, quyết định.
+// Kho dữ liệu dự án của NuaXospt: tài khoản, dự án, bàn giao, nhật ký, quyết định.
 // Mọi thứ là file chữ thường trên máy người dùng, mở được bằng bất kỳ trình soạn thảo nào.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +16,7 @@ const DEFAULT_CONFIG = {
   version: 1,
   accounts: [],
   dailyTime: '21:00',
-  usageThreshold: 85,
+  usageThreshold: 95, // từ mức này trở đi: tự lưu liên tục (0 token)
   lastDailyRun: null,
   keepSnapshots: 14,
 };
@@ -230,6 +230,7 @@ export function createProject({ name, goal = '', workdir = null, ownerAccountId 
     lastHandoffAt: null,
     pendingHandoff: null,
     history: [],
+    links: [],
   };
   saveMeta(id, meta);
   fs.writeFileSync(
@@ -240,7 +241,7 @@ export function createProject({ name, goal = '', workdir = null, ownerAccountId 
   fs.writeFileSync(p.state, `# Bàn giao: ${meta.name}\n\n_Chưa có bàn giao nào._\n`);
   fs.writeFileSync(p.decisions, `# Quyết định và những cách đã thử\n\n`);
   fs.writeFileSync(p.log, `# Nhật ký\n\n`);
-  appendLog(id, 'Tạo dự án', 'AI Relay');
+  appendLog(id, 'Tạo dự án', 'NuaXospt');
   return getProject(id);
 }
 
@@ -410,7 +411,7 @@ export function requestMove(id, toAccountId) {
   p.pendingHandoff = { fromAccountId: p.ownerAccountId, toAccountId, requestedAt: now(), writtenAt: null };
   p.updatedAt = now();
   saveMeta(id, p);
-  appendLog(id, `Yêu cầu chuyển từ ${accName(p.ownerAccountId)} sang ${accName(toAccountId)}`, 'AI Relay');
+  appendLog(id, `Yêu cầu chuyển từ ${accName(p.ownerAccountId)} sang ${accName(toAccountId)}`, 'NuaXospt');
   return getProject(id);
 }
 
@@ -424,7 +425,7 @@ export function completeMove(id) {
   p.pendingHandoff = null;
   p.updatedAt = now();
   saveMeta(id, p);
-  appendLog(id, `Đã chuyển sang ${accName(toAccountId)}`, 'AI Relay');
+  appendLog(id, `Đã chuyển sang ${accName(toAccountId)}`, 'NuaXospt');
   return getProject(id);
 }
 
@@ -438,6 +439,13 @@ export function cancelMove(id) {
 
 function accName(id) {
   return getAccount(id)?.name || (id ? id : 'chưa gán');
+}
+
+export function markAutoSave(id) {
+  const meta = getProject(id);
+  if (!meta) return;
+  meta.lastAutoSaveAt = now();
+  saveMeta(id, meta);
 }
 
 // ---------- Chụp lại hằng ngày (không gọi AI) ----------
@@ -461,3 +469,94 @@ export function snapshotProject(id, { date = today(), keep } = {}) {
 }
 
 export { today, now, readText, ensureDir };
+
+// ---------- Dùng chung giữa các dự án ----------
+
+export function sharedDir() {
+  return ensureDir(path.join(relayHome(), 'shared'));
+}
+
+/** Ghi chú chung cho mọi dự án (thương hiệu, phong cách, thông tin kênh…). */
+export function sharedNotesPath() {
+  const f = path.join(sharedDir(), 'COMMON.md');
+  if (!fs.existsSync(f)) {
+    fs.writeFileSync(f, '# Ghi chú chung cho mọi dự án\n\n<!-- Ghi ở đây những gì mọi dự án cần biết: thông tin kênh, thương hiệu, phong cách, công cụ hay dùng… -->\n');
+  }
+  return f;
+}
+
+export function readSharedNotes() {
+  const t = readText(sharedNotesPath());
+  // Bỏ phần chú thích mẫu để không tốn token khi chưa ghi gì.
+  const body = t.replace(/<!--[\s\S]*?-->/g, '').replace(/^# .*\n/, '').trim();
+  return body ? t.replace(/<!--[\s\S]*?-->/g, '').trim() : '';
+}
+
+export function appendSharedNote(text, agent = 'AI') {
+  fs.appendFileSync(sharedNotesPath(), `\n- ${String(text).trim()} _(${agent}, ${today()})_\n`);
+}
+
+/** Liên kết hai chiều giữa các dự án. */
+export function linkProjects(id, otherId, linked = true) {
+  if (id === otherId) throw new Error('Không thể liên kết dự án với chính nó');
+  const a = getProject(id);
+  const b = getProject(otherId);
+  if (!a || !b) throw new Error('Không tìm thấy dự án để liên kết');
+  for (const [x, y] of [[a, b], [b, a]]) {
+    const set = new Set(x.links || []);
+    if (linked) set.add(y.id);
+    else set.delete(y.id);
+    x.links = [...set];
+    saveMeta(x.id, x);
+  }
+  return getProject(id);
+}
+
+export function setLinks(id, ids) {
+  const p = getProject(id);
+  if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
+  const want = new Set((ids || []).filter((x) => x && x !== id && getProject(x)));
+  for (const old of p.links || []) if (!want.has(old)) linkProjects(id, old, false);
+  for (const n of want) linkProjects(id, n, true);
+  return getProject(id);
+}
+
+export function linkedProjects(id) {
+  const p = getProject(id);
+  return (p?.links || []).map(getProject).filter(Boolean);
+}
+
+const fold = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase();
+
+/** Tìm chữ trong mọi dự án (không phân biệt dấu): tài liệu, tên file. Trả về đoạn trích. */
+export function searchProjects(query, { maxPerProject = 3, exclude = null } = {}) {
+  const q = fold(query).trim();
+  if (!q) throw new Error('Cần nhập từ khoá');
+  const words = q.split(/\s+/);
+  const out = [];
+  for (const p of listProjects()) {
+    if (p.id === exclude) continue;
+    const docs = readProjectDocs(p.id);
+    const hits = [];
+    const sources = [
+      ['PROJECT.md', docs.project],
+      ['STATE.md', docs.state],
+      ['DECISIONS.md', docs.decisions],
+      ['files', listProjectFiles(p.id).map((f) => f.path).join('\n')],
+    ];
+    for (const [name, text] of sources) {
+      for (const line of String(text).split('\n')) {
+        const f = fold(line);
+        if (words.every((w) => f.includes(w))) {
+          hits.push({ source: name, text: line.trim().slice(0, 240) });
+          if (hits.length >= maxPerProject) break;
+        }
+      }
+      if (hits.length >= maxPerProject) break;
+    }
+    if (hits.length || words.every((w) => fold(p.name + ' ' + p.goal).includes(w))) {
+      out.push({ id: p.id, name: p.name, goal: p.goal, hits });
+    }
+  }
+  return out;
+}

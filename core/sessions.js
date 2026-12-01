@@ -80,8 +80,15 @@ export function parseClaudeSession(file) {
   let sessionId = path.basename(file, '.jsonl');
   const messages = [];
   const warnings = [];
+  const files = new Set();
   for (const r of rows) {
     if (r.cwd && !cwd) cwd = r.cwd;
+    if (r.type === 'assistant' && Array.isArray(r.message?.content)) {
+      for (const b of r.message.content) {
+        const f = b?.type === 'tool_use' && (b.input?.file_path || b.input?.notebook_path);
+        if (f) files.add(f);
+      }
+    }
     if (r.sessionId) sessionId = r.sessionId;
     if ((r.type === 'user' || r.type === 'assistant') && r.message) {
       if (r.isMeta) continue;
@@ -96,7 +103,7 @@ export function parseClaudeSession(file) {
       warnings.push({ text: r.content, at: r.timestamp || null });
     }
   }
-  return { tool: 'claude-code', file, sessionId, cwd, messages, warnings };
+  return { tool: 'claude-code', file, sessionId, cwd, messages, warnings, files: [...files] };
 }
 
 export function listClaudeSessions({ cwd = null, limit = 20 } = {}) {
@@ -113,6 +120,8 @@ export function listClaudeSessions({ cwd = null, limit = 20 } = {}) {
 
 // ---------- Codex ----------
 
+const t_isCall = (r) => r.type === 'response_item' && ['function_call', 'custom_tool_call', 'local_shell_call'].includes(r.payload?.type);
+
 export function parseCodexSession(file) {
   const rows = readJsonl(file);
   let cwd = null;
@@ -121,8 +130,13 @@ export function parseCodexSession(file) {
   let rateLimitsAt = null;
   const messages = [];
   const warnings = [];
+  const files = new Set();
   for (const r of rows) {
     const p = r.payload || r;
+    if (t_isCall(r)) {
+      const raw = String(p.arguments ?? p.input ?? '');
+      for (const m of raw.matchAll(/\*\*\* (?:Add|Update|Delete) File: ([^\n"\\]+)/g)) files.add(m[1].trim());
+    }
     const t = r.type;
     if (t === 'session_meta' || p.type === 'session_meta') {
       cwd = p.cwd || p.meta?.cwd || cwd;
@@ -142,7 +156,7 @@ export function parseCodexSession(file) {
       messages.push({ role: p.role, text, at: r.timestamp || null });
     }
   }
-  return { tool: 'codex', file, sessionId, cwd, messages, warnings, rateLimits, rateLimitsAt };
+  return { tool: 'codex', file, sessionId, cwd, messages, warnings, rateLimits, rateLimitsAt, files: [...files] };
 }
 
 export function listCodexSessions({ cwd = null, limit = 20 } = {}) {
@@ -201,7 +215,7 @@ export function claudeCodeWarnings({ sinceMs = 6 * 3600_000 } = {}) {
 }
 
 /** Tổng hợp tình trạng mức dùng cho giao diện, so với ngưỡng cảnh báo (%). */
-export function usageStatus(threshold = 85) {
+export function usageStatus(threshold = 95) {
   const codex = codexUsage();
   const codexMax = codex ? Math.max(codex.primary?.usedPercent || 0, codex.secondary?.usedPercent || 0) : null;
   const claude = claudeCodeWarnings();
@@ -228,6 +242,9 @@ export function sessionToMarkdown(s, { lastN = 40, perMessage = 2000 } = {}) {
     `- Số lời nhắn: ${msgs.length} (hiển thị ${tail.length} lời cuối)`,
     '',
   ];
+  if (s.files?.length) {
+    lines.push('## File đã tạo/sửa trong phiên', '', ...s.files.slice(-40).map((f) => `- ${f}`), '');
+  }
   if (first && !tail.includes(first)) {
     lines.push('## Yêu cầu đầu tiên', '', clip(first.text, perMessage * 2), '', '## Các lời nhắn gần nhất', '');
   }

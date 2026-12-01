@@ -6,5 +6,5 @@ out/
 # Không bao giờ commit dữ liệu người dùng hay thông tin đăng nhập
 .env
 *.env
-AI-Relay/
+NuaXospt/
 test/.tmp/

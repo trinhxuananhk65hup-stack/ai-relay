@@ -1,4 +1,4 @@
-# AI Relay
+# NuaXospt
 
 Chuyển một dự án đang làm từ tài khoản AI này sang tài khoản hoặc ứng dụng AI khác (Claude, ChatGPT, Codex…) để làm tiếp mà không mất ngữ cảnh. Không cần API key.
 
@@ -6,9 +6,9 @@ Mỗi dự án có một **thư mục bộ nhớ trên máy bạn**. Khi bạn c
 
 ## Cách dùng nhanh
 
-1. **Cài app.** Tải file `AI-Relay-…-arm64.dmg` (máy Mac M1/M2/M3/M4) hoặc `…-x64.dmg` (Mac Intel) ở mục *Actions → Build macOS app → Artifacts*. Mở file rồi kéo **AI Relay** vào thư mục **Applications**.
+1. **Cài app.** Tải file `NuaXospt-…-arm64.dmg` (máy Mac M1/M2/M3/M4) hoặc `…-x64.dmg` (Mac Intel) ở mục *Actions → Build macOS app → Artifacts*. Mở file rồi kéo **NuaXospt** vào thư mục **Applications**.
    - App chưa được Apple ký, nên lần đầu mở bạn bấm chuột phải vào app, chọn **Open**, rồi chọn **Open**.
-   - Nếu máy báo "app bị hỏng", mở Terminal và chạy: `xattr -cr "/Applications/AI Relay.app"`
+   - Nếu máy báo "app bị hỏng", mở Terminal và chạy: `xattr -cr "/Applications/NuaXospt.app"`
 2. **Thêm tài khoản.** Bấm **+ Tài khoản** và đặt tên cho từng tài khoản bạn dùng, ví dụ "Claude A", "Claude B", "ChatGPT", "Codex". Đây chỉ là nhãn để biết dự án đang ở đâu. App không đăng nhập hộ và không lưu mật khẩu.
 3. **Cài cầu nối.** Vào **Cài đặt → Cài cầu nối** cho Claude Desktop, Claude Code và Codex. Sau đó thoát hẳn app AI (Cmd+Q) rồi mở lại.
 4. **Tạo dự án.** Bấm **+ Dự án**, ghi mục tiêu, chọn tài khoản đang làm. Với dự án lập trình, chọn thêm thư mục code.
@@ -28,7 +28,7 @@ Mỗi dự án có một **thư mục bộ nhớ trên máy bạn**. Khi bạn c
 
 | Thời điểm | Cách làm | Tốn token |
 |---|---|---|
-| Sắp hết lượt | Với Codex, app đọc mức đã dùng trên máy và nhắc bạn khi vượt ngưỡng (mặc định 85%). Với Claude Code, app nhắc khi thấy cảnh báo sắp hết lượt. Với Claude Desktop và ChatGPT, bạn bấm **Bàn giao ngay** khi thấy cảnh báo | Khoảng 1 đến 3 nghìn token |
+| Từ 95% gói trở đi (chỉnh được) | **Tự động, không cần bấm.** Với Codex, app đọc % đã dùng trên máy; với Claude Code, app bật khi Claude Code báo sắp hết lượt. Từ lúc đó, cứ 2 phút app lưu lại các dự án có lời nhắn mới (dựng từ lịch sử trên máy, kèm danh sách file đã sửa). Với Claude Desktop và ChatGPT, app không đọc được mức dùng, bạn bấm **Bàn giao ngay** khi thấy cảnh báo | 0 |
 | Giờ cố định mỗi ngày (mặc định 21:00) | App tự chụp lại thư mục dự án và lịch sử Claude Code/Codex trên máy. Không gọi AI | 0 |
 | Khi bạn chuyển dự án | AI trên A viết bàn giao trước khi chuyển | Khoảng 1 đến 3 nghìn token |
 
@@ -36,13 +36,20 @@ Mỗi dự án có một **thư mục bộ nhớ trên máy bạn**. Khi bạn c
 - Với Claude Code và Codex, bấm **Dựng từ lịch sử trên máy**. App tự dựng tóm tắt từ log có sẵn trên máy, không tốn token.
 - Với các AI khác, B làm tiếp từ bản bàn giao gần nhất.
 
+## Dự án đọc thông tin của nhau
+
+- **Liên kết dự án:** mở dự án A, bấm **Sửa** và tích dự án B ở mục "Liên kết với dự án". Từ đó, khi AI đọc dự án A, nó cũng nhận được bản tóm tắt của B (mục tiêu, việc đã xong, đang dở, quyết định, file). Liên kết có hai chiều, và AI cũng tự liên kết được bằng công cụ `link_projects`.
+- **Tìm trong mọi dự án:** AI dùng `search_projects` để tìm thông tin ở bất kỳ dự án nào, không phân biệt dấu. Sau đó nó dùng `get_project_context` để đọc đầy đủ.
+- **Ghi chú chung:** Cài đặt → **Sửa ghi chú chung**. Đây là chỗ ghi thông tin kênh, thương hiệu, phong cách… Nội dung này được đưa vào ngữ cảnh của mọi dự án.
+
 ## Dữ liệu nằm ở đâu
 
-Mọi thứ nằm trong `~/AI-Relay/` trên máy bạn và là file chữ thường, nên bạn mở hay sửa bằng trình soạn thảo nào cũng được:
+Mọi thứ nằm trong `~/NuaXospt/` trên máy bạn và là file chữ thường, nên bạn mở hay sửa bằng trình soạn thảo nào cũng được:
 
 ```
-~/AI-Relay/
-  config.json                 tài khoản, giờ chụp, ngưỡng nhắc
+~/NuaXospt/
+  config.json                 tài khoản, giờ chụp, ngưỡng tự lưu
+  shared/COMMON.md            ghi chú chung cho mọi dự án
   projects/<tên-dự-án>/
     PROJECT.md                mục tiêu, yêu cầu, quy định cố định
     STATE.md                  bản bàn giao mới nhất
@@ -69,12 +76,15 @@ Cầu nối dùng chuẩn mở [Model Context Protocol](https://modelcontextprot
 | `save_file` / `read_file` | Lưu và đọc file trong `files/` |
 | `create_project` | Tạo dự án mới |
 | `add_note` | Ghi nhanh một quyết định hoặc một cách đã thử thất bại |
+| `search_projects` | Tìm thông tin trong mọi dự án |
+| `link_projects` | Liên kết hoặc bỏ liên kết hai dự án |
+| `add_shared_note` | Ghi vào ghi chú chung |
 
-Cầu nối do chính app AI Relay chạy ở chế độ Node, nên máy bạn **không cần cài Node.js**. Nếu chuyển app sang chỗ khác, hãy vào Cài đặt và bấm **Cài lại** cầu nối.
+Cầu nối do chính app NuaXospt chạy ở chế độ Node, nên máy bạn **không cần cài Node.js**. Nếu chuyển app sang chỗ khác, hãy vào Cài đặt và bấm **Cài lại** cầu nối.
 
 ## Lưu ý về điều khoản sử dụng
 
-Chuyển dự án giữa các AI khác hãng, ví dụ từ Claude sang ChatGPT hay Codex, là bình thường. Còn dùng nhiều tài khoản trả phí của **cùng một hãng** để lách giới hạn sử dụng thường vi phạm điều khoản của hãng đó và có thể khiến tài khoản bị khóa. AI Relay chỉ chuyển dữ liệu dự án trên máy bạn. Bạn tự chịu trách nhiệm về cách dùng tài khoản của mình.
+Chuyển dự án giữa các AI khác hãng, ví dụ từ Claude sang ChatGPT hay Codex, là bình thường. Còn dùng nhiều tài khoản trả phí của **cùng một hãng** để lách giới hạn sử dụng thường vi phạm điều khoản của hãng đó và có thể khiến tài khoản bị khóa. NuaXospt chỉ chuyển dữ liệu dự án trên máy bạn. Bạn tự chịu trách nhiệm về cách dùng tài khoản của mình.
 
 ## Phát triển
 

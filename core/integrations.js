@@ -1,11 +1,11 @@
-// Cài cầu nối MCP "ai-relay" vào Claude Desktop, Claude Code và Codex.
-// Luôn sao lưu file cấu hình trước khi sửa (đuôi .bak-ai-relay).
+// Cài cầu nối MCP "nuaxospt" vào Claude Desktop, Claude Code và Codex.
+// Luôn sao lưu file cấu hình trước khi sửa (đuôi .bak-nuaxospt).
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { userHome } from './paths.js';
 
-export const SERVER_NAME = 'ai-relay';
+export const SERVER_NAME = 'nuaxospt';
 
 export function claudeDesktopConfigPath() {
   const home = userHome();
@@ -17,7 +17,7 @@ export const claudeCodeConfigPath = () => path.join(userHome(), '.claude.json');
 export const codexConfigPath = () => path.join(userHome(), '.codex', 'config.toml');
 
 function backup(file) {
-  if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak-ai-relay`);
+  if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak-nuaxospt`);
 }
 
 function readJson(file) {
@@ -30,7 +30,7 @@ function readJson(file) {
 function writeJsonSafe(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   backup(file);
-  const tmp = `${file}.tmp-ai-relay`;
+  const tmp = `${file}.tmp-nuaxospt`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
   fs.renameSync(tmp, file);
 }
@@ -122,7 +122,7 @@ export function codexBlock(launch) {
   return lines.join('\n') + '\n';
 }
 
-/** Xoá bảng [mcp_servers.ai-relay] (và bảng con) cũ khỏi nội dung TOML. */
+/** Xoá bảng [mcp_servers.nuaxospt] (và bảng con) cũ khỏi nội dung TOML. */
 export function stripCodexBlock(toml) {
   const lines = toml.split('\n');
   const out = [];

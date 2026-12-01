@@ -5,7 +5,7 @@ const names = [
   'state', 'addAccount', 'updateAccount', 'removeAccount', 'createProject', 'updateProject', 'readDocs',
   'pickFolder', 'addFiles', 'copy', 'handoffPrompt', 'resumePrompt', 'startMove', 'pasteHandoff', 'autoDigest',
   'completeMove', 'cancelMove', 'openFolder', 'openFiles', 'openDoc', 'openHome', 'openAiApp', 'installBridge',
-  'updateSettings', 'runDailyNow',
+  'updateSettings', 'runDailyNow', 'autoSaveNow', 'setLinks', 'openShared',
 ];
 
 const api = {};

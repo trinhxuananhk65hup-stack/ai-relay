@@ -1,5 +1,5 @@
 {
-  "name": "ai-relay",
+  "name": "nuaxospt",
   "version": "0.1.0",
   "description": "Chuyển dự án giữa các tài khoản/ứng dụng AI (Claude, ChatGPT, Codex) mà không mất ngữ cảnh",
   "type": "module",
@@ -20,10 +20,10 @@
     "electron": "45.5.0",
     "electron-builder": "26.18.0"
   },
-  "author": "AI Relay",
+  "author": "NuaXospt",
   "build": {
-    "appId": "io.github.ai-relay",
-    "productName": "AI Relay",
+    "appId": "io.github.nuaxospt",
+    "productName": "NuaXospt",
     "asar": false,
     "directories": {
       "output": "dist"
@@ -41,10 +41,10 @@
         "dmg",
         "zip"
       ],
-      "artifactName": "AI-Relay-${version}-${arch}.${ext}"
+      "artifactName": "NuaXospt-${version}-${arch}.${ext}"
     },
     "dmg": {
-      "title": "AI Relay ${version}"
+      "title": "NuaXospt ${version}"
     }
   }
 }

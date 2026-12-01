@@ -1,4 +1,4 @@
-/* Giao diện AI Relay. Không dùng thư viện ngoài. */
+/* Giao diện NuaXospt. Không dùng thư viện ngoài. */
 'use strict';
 
 const R = window.relay;
@@ -108,14 +108,15 @@ function renderBanners() {
   const b = [];
   const u = S.usage || {};
   if (S.runningFromDmg) {
-    b.push(h('div', { class: 'banner' }, h('b', { text: 'Bạn đang chạy app từ ổ đĩa cài đặt.' }), ' Hãy kéo AI Relay vào thư mục Applications rồi mở lại, sau đó cài lại cầu nối trong Cài đặt.'));
+    b.push(h('div', { class: 'banner' }, h('b', { text: 'Bạn đang chạy app từ ổ đĩa cài đặt.' }), ' Hãy kéo NuaXospt vào thư mục Applications rồi mở lại, sau đó cài lại cầu nối trong Cài đặt.'));
   }
-  if (u.codex?.nearLimit) {
+  const as = S.autoSave || {};
+  if (as.active) {
+    b.push(h('div', { class: 'banner' }, h('b', { text: `Đang tự lưu liên tục: ${as.reason}.` }),
+      ` Các dự án có thư mục làm việc được lưu mỗi 2 phút khi có lời nhắn mới, không tốn token. Lần lưu gần nhất: ${ago(as.lastSavedAt)}.`));
+  } else if (u.codex?.maxPercent >= (S.settings.usageThreshold - 10)) {
     b.push(h('div', { class: 'banner' }, h('b', { text: `Codex đã dùng ${Math.round(u.codex.maxPercent)}%.` }),
-      ` Nên bàn giao dự án đang làm trước khi bị cắt${u.codex.primary?.resetsAt ? ` (làm mới lúc ${new Date(u.codex.primary.resetsAt).toLocaleString('vi-VN')})` : ''}.`));
-  }
-  if (u.claudeCode?.nearLimit) {
-    b.push(h('div', { class: 'banner' }, h('b', { text: 'Claude Code báo sắp hết lượt.' }), ' Nên bàn giao dự án đang làm trước khi bị cắt.'));
+      ` Từ ${S.settings.usageThreshold}% NuaXospt sẽ tự lưu liên tục.`));
   }
   $('#banners').replaceChildren(...b);
 }
@@ -157,7 +158,7 @@ function column(a) {
     col.addEventListener('drop', (e) => {
       e.preventDefault();
       col.classList.remove('drop');
-      const id = e.dataTransfer.getData('text/ai-relay-project');
+      const id = e.dataTransfer.getData('text/nuaxospt-project');
       const p = S.projects.find((x) => x.id === id);
       if (p && p.ownerAccountId !== a.id) startMove(p, a);
     });
@@ -174,6 +175,7 @@ function card(p) {
     h('div', { class: 'meta' },
       h('span', { text: `Bàn giao: ${ago(p.lastHandoffAt)}` }),
       h('span', { text: `${p.files} file` }),
+      p.links?.length ? h('span', { text: `🔗 ${p.links.length} liên kết`, title: p.links.map((id) => S.projects.find((x) => x.id === id)?.name || id).join(', ') }) : null,
       p.digestNewer ? h('span', { class: 'badge warn', text: 'Có tóm tắt tự động mới' }) : null),
     h('div', { class: 'row' },
       pending
@@ -182,7 +184,7 @@ function card(p) {
       h('button', { class: 'small', title: 'Sao chép lời nhắn để AI tiếp tục dự án', onclick: () => copyResume(p) }, 'Làm tiếp'),
       h('button', { class: 'small', onclick: () => detailDialog(p) }, 'Chi tiết')));
   el.addEventListener('dragstart', (e) => {
-    e.dataTransfer.setData('text/ai-relay-project', p.id);
+    e.dataTransfer.setData('text/nuaxospt-project', p.id);
     el.classList.add('dragging');
   });
   el.addEventListener('dragend', () => el.classList.remove('dragging'));
@@ -209,7 +211,7 @@ function accountDialog(a = null) {
     if (r) closeModal();
   } }, a ? 'Lưu' : 'Thêm'));
   openModal(a ? 'Sửa tài khoản' : 'Thêm tài khoản', [
-    h('p', { class: 'muted small-text', text: 'AI Relay không đăng nhập hộ và không lưu mật khẩu. Đây chỉ là nhãn để bạn biết dự án đang ở tài khoản nào; bạn vẫn tự đăng nhập trong từng app.' }),
+    h('p', { class: 'muted small-text', text: 'NuaXospt không đăng nhập hộ và không lưu mật khẩu. Đây chỉ là nhãn để bạn biết dự án đang ở tài khoản nào; bạn vẫn tự đăng nhập trong từng app.' }),
     h('label', {}, 'Tên tài khoản'), name,
     h('label', {}, 'Loại ứng dụng'), kind,
     h('label', {}, 'Ghi chú ', h('span', { class: 'hint', text: '(không bắt buộc)' })), note,
@@ -224,6 +226,9 @@ function projectDialog(p = null) {
   goal.value = p?.goal || '';
   goal.style.minHeight = '70px';
   const workdir = h('input', { type: 'text', value: p?.workdir || '', placeholder: 'Không bắt buộc. Thư mục code/làm việc trên máy' });
+  const others = S.projects.filter((x) => !p || x.id !== p.id);
+  const linkBox = h('div', { class: 'links' }, others.map((x) => h('label', { class: 'inline check' },
+    h('input', { type: 'checkbox', value: x.id, checked: !!p?.links?.includes(x.id) }), ' ', x.name)));
   const owner = h('select', {}, h('option', { value: '' }, '(chưa gán)'),
     S.accounts.map((a) => h('option', { value: a.id, selected: p ? p.ownerAccountId === a.id : false }, a.name)));
   openModal(p ? 'Sửa dự án' : 'Dự án mới', [
@@ -235,12 +240,16 @@ function projectDialog(p = null) {
       if (d) workdir.value = d;
     } }, 'Chọn…')),
     p ? null : [h('label', {}, 'Tài khoản đang làm'), owner],
+    others.length ? [h('label', {}, 'Liên kết với dự án ', h('span', { class: 'hint', text: '(AI của dự án này sẽ đọc được tóm tắt các dự án được chọn)' })), linkBox] : null,
   ], [
     h('button', { onclick: closeModal }, 'Huỷ'),
     h('button', { class: 'primary', onclick: async () => {
       const data = { name: name.value, goal: goal.value, workdir: workdir.value.trim() || null };
       const r = await safe(() => (p ? R.updateProject({ id: p.id, patch: data }) : R.createProject({ ...data, ownerAccountId: owner.value || null })), p ? 'Đã lưu' : 'Đã tạo dự án');
-      if (r) closeModal();
+      if (!r) return;
+      const ids = [...linkBox.querySelectorAll('input:checked')].map((i) => i.value);
+      if (others.length) await safe(() => R.setLinks({ id: r.id, ids }));
+      closeModal();
     } }, p ? 'Lưu' : 'Tạo dự án'),
   ]);
   name.focus();
@@ -265,6 +274,7 @@ async function detailDialog(p) {
   const owner = acc(p.ownerAccountId);
   openModal(p.name, [
     h('p', { class: 'muted small-text' }, `Đang ở: ${owner ? owner.name : 'chưa gán'} · Bàn giao gần nhất: ${ago(p.lastHandoffAt)} · Thư mục: ${p.dir}`),
+    p.links?.length ? h('p', { class: 'small-text' }, `Liên kết với: ${p.links.map((id) => S.projects.find((x) => x.id === id)?.name || id).join(', ')}`) : null,
     tabs, view,
   ], [
     h('button', { onclick: () => projectDialog(p) }, 'Sửa'),
@@ -398,7 +408,7 @@ setInterval(() => {
 function settingsDialog() {
   const st = S.settings;
   const time = h('input', { type: 'time', value: st.dailyTime });
-  const thr = h('input', { type: 'number', min: '50', max: '99', value: String(st.usageThreshold) });
+  const thr = h('input', { type: 'number', min: '50', max: '100', value: String(st.usageThreshold) });
   const keep = h('input', { type: 'number', min: '1', max: '90', value: String(st.keepSnapshots) });
   const login = h('input', { type: 'checkbox', checked: st.openAtLogin });
   const bridges = ['claude-desktop', 'claude-code', 'codex'].map((k) => {
@@ -416,17 +426,21 @@ function settingsDialog() {
   });
   openModal('Cài đặt', [
     h('h3', { text: 'Cầu nối cho AI' }),
-    h('p', { class: 'muted small-text', text: 'Cho phép Claude Desktop, Claude Code và Codex tự đọc và ghi bộ nhớ dự án. Sau khi cài, thoát hẳn app AI rồi mở lại. ChatGPT chưa hỗ trợ kiểu cầu nối này, AI Relay sẽ dùng cách sao chép và dán.' }),
+    h('p', { class: 'muted small-text', text: 'Cho phép Claude Desktop, Claude Code và Codex tự đọc và ghi bộ nhớ dự án. Sau khi cài, thoát hẳn app AI rồi mở lại. ChatGPT chưa hỗ trợ kiểu cầu nối này, NuaXospt sẽ dùng cách sao chép và dán.' }),
     bridges,
     h('h3', { text: 'Bàn giao tự động' }),
     h('label', {}, 'Giờ chụp lại hằng ngày ', h('span', { class: 'hint', text: '(không gọi AI, không tốn token; app cần đang chạy)' })), time,
-    h('label', {}, 'Nhắc bàn giao khi Codex đã dùng quá (%)'), thr,
+    h('label', {}, 'Tự lưu liên tục khi đã dùng từ (%) ', h('span', { class: 'hint', text: '(Codex: đọc % trên máy; Claude Code: khi báo sắp hết lượt)' })), thr,
     h('label', {}, 'Số bản chụp giữ lại cho mỗi dự án'), keep,
-    h('label', { class: 'inline' }, login, ' Mở AI Relay cùng máy'),
+    h('label', { class: 'inline' }, login, ' Mở NuaXospt cùng máy'),
     h('p', { class: 'muted small-text' }, `Lần chụp gần nhất: ${st.lastDailyRun || 'chưa có'} · Dữ liệu nằm tại ${S.home}`),
+    h('h3', { text: 'Dùng chung giữa các dự án' }),
+    h('p', { class: 'muted small-text', text: 'Ghi chú chung (thông tin kênh, thương hiệu, phong cách…) được đưa vào ngữ cảnh của mọi dự án. Muốn một dự án đọc thông tin của dự án khác, mở dự án đó, bấm Sửa và chọn ở mục "Liên kết với dự án".' }),
+    h('button', { class: 'small', onclick: () => R.openShared() }, 'Sửa ghi chú chung'),
   ], [
     h('button', { onclick: () => R.openHome() }, 'Mở thư mục dữ liệu'),
     h('button', { onclick: () => safe(() => R.runDailyNow(), 'Đã chụp lại tất cả dự án').then(refresh) }, 'Chụp ngay'),
+    h('button', { title: 'Dựng tóm tắt từ lịch sử Claude Code/Codex cho mọi dự án ngay bây giờ', onclick: () => safe(() => R.autoSaveNow(), 'Đã lưu').then(refresh) }, 'Lưu ngay'),
     h('button', { class: 'primary', onclick: async () => {
       const r = await safe(() => R.updateSettings({ dailyTime: time.value, usageThreshold: Number(thr.value), keepSnapshots: Number(keep.value), openAtLogin: login.checked }), 'Đã lưu cài đặt');
       if (r) closeModal();

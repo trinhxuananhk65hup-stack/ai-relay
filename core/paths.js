@@ -1,9 +1,9 @@
 import os from 'node:os';
 import path from 'node:path';
 
-/** Thư mục gốc lưu toàn bộ dữ liệu của AI Relay (mặc định ~/AI-Relay). */
+/** Thư mục gốc lưu toàn bộ dữ liệu của NuaXospt (mặc định ~/NuaXospt). */
 export function relayHome() {
-  return process.env.AI_RELAY_HOME || path.join(os.homedir(), 'AI-Relay');
+  return process.env.AI_RELAY_HOME || path.join(os.homedir(), 'NuaXospt');
 }
 
 /** Thư mục home của người dùng (cho phép ghi đè khi kiểm thử). */

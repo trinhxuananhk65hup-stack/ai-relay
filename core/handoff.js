@@ -18,6 +18,7 @@ import {
   ensureDir,
 } from './store.js';
 import { latestSessionsFor, sessionToMarkdown } from './sessions.js';
+import { markAutoSave, linkedProjects, readSharedNotes } from './store.js';
 
 export const HANDOFF_TEMPLATE = `# Bàn giao: <tên dự án>
 
@@ -37,7 +38,7 @@ export function handoffRequestPrompt(projectId, account) {
   const p = getProject(projectId);
   if (supportsMcp(account)) {
     return [
-      `Tôi sắp chuyển dự án "${p.name}" sang một tài khoản AI khác. Hãy dùng công cụ ai-relay, gọi write_handoff cho dự án "${p.id}".`,
+      `Tôi sắp chuyển dự án "${p.name}" sang một tài khoản AI khác. Hãy dùng công cụ nuaxospt, gọi write_handoff cho dự án "${p.id}".`,
       'Viết đầy đủ để người tiếp nhận làm tiếp được ngay mà không cần đọc lại cuộc trò chuyện này:',
       '- mục tiêu; những gì đã xong; việc đang làm dở (ghi rõ đang ở bước nào, file nào);',
       '- các bước tiếp theo theo thứ tự; những cách đã thử nhưng không được và lý do;',
@@ -54,6 +55,41 @@ export function handoffRequestPrompt(projectId, account) {
     '',
     'Nếu có kịch bản, prompt hoặc đoạn code đã chốt, chép nguyên văn vào mục Ghi chú.',
   ].join('\n');
+}
+
+
+/** Trích phần đáng đọc nhất trong bàn giao của một dự án liên quan (tiết kiệm token). */
+export function linkedSummary(projectId, { maxChars = 1500 } = {}) {
+  const p = getProject(projectId);
+  const st = readProjectDocs(projectId).state;
+  const pick = (title) => {
+    const m = st.match(new RegExp(`## ${title}\\n([\\s\\S]*?)(?=\\n## |$)`));
+    return m ? m[1].trim() : '';
+  };
+  const parts = [
+    `### ${p.name} (id: ${p.id})`,
+    p.goal ? `Mục tiêu: ${p.goal}` : '',
+    pick('Đã xong') ? `Đã xong:\n${pick('Đã xong')}` : '',
+    pick('Đang làm dở') ? `Đang làm dở:\n${pick('Đang làm dở')}` : '',
+    pick('Quyết định quan trọng') ? `Quyết định:\n${pick('Quyết định quan trọng')}` : '',
+    pick('File quan trọng') ? `File:\n${pick('File quan trọng')}` : '',
+  ].filter(Boolean);
+  const dec = readProjectDocs(projectId).decisions.split('\n').filter((l) => l.startsWith('- ')).slice(-8);
+  if (dec.length) parts.push(`Quyết định và cách đã thử (gần nhất):\n${dec.join('\n')}`);
+  let text = parts.join('\n');
+  if (parts.length <= 2 && !dec.length) text += '\n' + st.replace(/^# .*\n/, '').trim();
+  return text.length > maxChars ? text.slice(0, maxChars) + ' …(xem đầy đủ bằng get_project_context)' : text;
+}
+
+function sharedAndLinked(projectId, h2) {
+  const out = [];
+  const shared = readSharedNotes();
+  if (shared) out.push('', `${h2} Ghi chú chung cho mọi dự án`, shared.slice(0, 4000));
+  const links = linkedProjects(projectId);
+  if (links.length) {
+    out.push('', `${h2} Dự án liên quan (được liên kết, đọc tham khảo)`, ...links.map((l) => linkedSummary(l.id)));
+  }
+  return out;
 }
 
 /** Ngữ cảnh đầy đủ (dạng chữ) để dán vào AI không có cầu nối MCP, ví dụ ChatGPT. */
@@ -77,6 +113,7 @@ export function buildContextText(projectId, { logLines = 15 } = {}) {
     '',
     '=== Nhật ký gần đây ===',
     tailLines(docs.log, logLines),
+    ...sharedAndLinked(projectId, '===').map((x) => (x.startsWith('=== ') ? x + ' ===' : x)),
   ];
   if (docs.autoDigest && isDigestNewer(projectId)) {
     parts.push('', '=== Tóm tắt tự động từ phiên làm việc gần nhất (mới hơn bản bàn giao) ===', docs.autoDigest.slice(0, 12000));
@@ -93,7 +130,7 @@ export function resumePrompt(projectId, account) {
   const p = getProject(projectId);
   if (supportsMcp(account)) {
     return [
-      `Tiếp tục dự án "${p.name}". Dùng công cụ ai-relay: gọi get_project_context cho dự án "${p.id}".`,
+      `Tiếp tục dự án "${p.name}". Dùng công cụ nuaxospt: gọi get_project_context cho dự án "${p.id}".`,
       'Đọc kỹ, tóm tắt lại hiện trạng và bước tiếp theo trong 5 đến 10 dòng, rồi chờ tôi xác nhận trước khi làm tiếp.',
       p.workdir ? `Thư mục làm việc: ${p.workdir}` : '',
     ]
@@ -133,6 +170,7 @@ export function buildAutoDigest(projectId) {
     pp.autoDigest,
     `<!-- Tạo tự động từ ${newest.file} lúc ${new Date().toISOString()} -->\n` + md,
   );
+  markAutoSave(projectId);
   for (const s of sessions.slice(0, 2)) {
     const name = `${today(new Date(s.mtimeMs))}-${s.tool}-${String(s.sessionId).slice(0, 8)}.md`;
     fs.writeFileSync(path.join(pp.transcripts, name), sessionToMarkdown(s, { lastN: 200, perMessage: 4000 }));
@@ -164,6 +202,7 @@ export function projectContextForAgent(projectId, { includeDigest = true, logLin
     '',
     '## Nhật ký gần đây',
     tailLines(docs.log, logLines),
+    ...sharedAndLinked(projectId, '##'),
   ];
   if (includeDigest && docs.autoDigest && isDigestNewer(projectId)) {
     out.push('', '## Tóm tắt tự động từ phiên gần nhất (mới hơn STATE.md)', docs.autoDigest.slice(0, 15000));
@@ -175,6 +214,7 @@ export function projectContextForAgent(projectId, { includeDigest = true, logLin
     '',
     'Hướng dẫn: tóm tắt hiện trạng cho người dùng và chờ xác nhận trước khi làm tiếp. Không lặp lại các cách đã thử thất bại.',
     'Chỉ gọi write_handoff khi người dùng yêu cầu bàn giao hoặc khi bạn thấy cảnh báo sắp hết lượt dùng.',
+    'Cần thông tin từ dự án khác: gọi get_project_context với id dự án đó, hoặc search_projects để tìm.',
   );
   return out.filter((x) => x !== '').join('\n');
 }
@@ -201,7 +241,7 @@ export function runDaily({ force = false, at = new Date() } = {}) {
       digest = `lỗi: ${e.message}`;
     }
     const snap = snapshotProject(p.id, { date: today(at) });
-    appendLog(p.id, 'Chụp lại hằng ngày', 'AI Relay');
+    appendLog(p.id, 'Chụp lại hằng ngày', 'NuaXospt');
     results.push({ id: p.id, snapshot: snap, digest });
   }
   cfg.lastDailyRun = today(at);
