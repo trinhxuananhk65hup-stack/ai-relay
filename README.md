@@ -119,3 +119,6 @@ Cấu trúc mã:
 
 ### Một email, nhiều con AI
 Bấm **+ Tài khoản**, nhập email đăng nhập và tự đặt **tên con AI** (ví dụ "Claude Ultra", "ChatGPT Plus", "Gemini"). Cùng một email có thể thêm nhiều lần, mỗi lần một con AI; mỗi con là một cột riêng, đặt cạnh nhau. NuaXospt tự chọn cách kết nối theo tên (Claude, ChatGPT, Codex…), bạn có thể đổi. Tài khoản cũ vẫn giữ nguyên, bấm ✎ để đặt tên con AI.
+
+### Kéo dự án sang con AI khác
+Khi thả dự án vào cột khác, NuaXospt hỏi: **Viết bàn giao mới** (nhờ AI cũ viết lại, tốn một ít lượt dùng) hay **Dùng bàn giao gần nhất** (chuyển ngay, hiện rõ bàn giao đó cách đây bao lâu và xem trước được).

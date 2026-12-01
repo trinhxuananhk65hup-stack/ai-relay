@@ -165,3 +165,4 @@ label.check { font-weight: 400; margin: 0; }
 details summary { cursor: pointer; margin: 6px 0; }
 .inline input[type=checkbox] { flex: 0 0 auto; width: auto; margin: 0 8px 0 0; }
 label.inline { justify-content: flex-start; font-weight: 400; }
+.steps.choices .step h3::before { display: none; }

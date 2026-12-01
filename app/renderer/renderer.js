@@ -467,7 +467,52 @@ async function copyResume(p) {
 }
 
 // ---------- chuyển dự án A → B ----------
-async function startMove(p, to) {
+/** Kéo dự án sang con AI khác: hỏi trước nên viết bàn giao mới hay dùng bàn giao gần nhất. */
+function startMove(p, to) {
+  const from = acc(p.ownerAccountId);
+  const has = !!p.lastHandoffAt;
+  const preview = (p.statePreview || '').trim();
+  openModal(`Chuyển "${p.name}" sang ${to.name}`, [
+    h('p', {}, `Bàn giao gần nhất: `, h('b', { text: has ? `${ago(p.lastHandoffAt)} (${new Date(p.lastHandoffAt).toLocaleString('vi-VN')})` : 'chưa có' }), '.'),
+    p.digestNewer ? h('p', { class: 'muted small-text', text: 'Có tóm tắt tự động mới hơn bàn giao này (từ lịch sử trên máy), AI mới cũng sẽ đọc được.' }) : null,
+    has && preview ? h('details', {}, h('summary', { text: 'Xem bàn giao gần nhất' }), h('div', { class: 'doc', text: preview })) : null,
+    h('div', { class: 'steps choices' },
+      h('div', { class: 'step' }, h('h3', { text: 'Viết bàn giao mới' }),
+        h('p', { text: `Nhờ ${from ? from.name : 'AI đang dùng'} viết lại bàn giao với tiến độ mới nhất. Tốn một ít lượt dùng của tài khoản cũ.` })),
+      h('div', { class: 'step' }, h('h3', { text: has ? 'Dùng bàn giao gần nhất' : 'Chuyển luôn, không bàn giao' }),
+        h('p', { text: has
+          ? 'Không gọi AI cũ, chuyển ngay. Hợp khi từ lần bàn giao trước tới giờ chưa làm thêm gì, hoặc tài khoản cũ đã hết lượt.'
+          : 'Không gọi AI cũ. AI mới chỉ có mục tiêu, nhật ký và file của dự án.' }))),
+  ], [
+    h('button', { onclick: closeModal }, 'Huỷ'),
+    h('button', { onclick: async () => {
+      const r = await safe(() => R.startMove({ id: p.id, toAccountId: to.id }));
+      if (!r) return;
+      await refresh();
+      await finishMove(S.projects.find((x) => x.id === p.id) || p);
+    } }, has ? 'Dùng bàn giao gần nhất' : 'Chuyển luôn'),
+    h('button', { class: 'primary', onclick: () => { closeModal(); writeNewHandoffAndMove(p, to); } }, 'Viết bàn giao mới'),
+  ]);
+}
+
+/** Hoàn tất chuyển rồi mở Claude/ChatGPT để làm tiếp. */
+async function finishMove(p) {
+  const r = await safe(() => R.completeMove(p.id));
+  if (!r) return;
+  moveWatch = null;
+  if (!hasBridge(r.to)) R.openFiles(p.id);
+  moveAuto = null;
+  await refresh();
+  if (r.canSend) return resumeSendDialog(p, r.to, r.prompt, 'Đã chuyển xong');
+  openModal('Đã chuyển xong', [
+    h('p', {}, r.autoSent
+      ? `Dự án đã thuộc ${r.to ? r.to.name : '?'}. NuaXospt đã mở chat mới và gửi lời nhắn "làm tiếp". Hãy chắc là bạn đã đăng nhập đúng tài khoản ${r.to ? r.to.name : ''}. Nếu chat mới nằm nhầm trong một Project của Claude, vào Cài đặt chọn "Để tôi mở đúng chỗ rồi bấm Gửi".`
+      : `Dự án đã thuộc ${r.to ? r.to.name : '?'}. Lời nhắn sau đã được sao chép, dán vào cuộc trò chuyện mới${hasBridge(r.to) ? '' : ' và kéo các file trong thư mục vừa mở vào'}:`),
+    h('pre', { class: 'prompt', text: r.prompt }),
+  ], [h('button', { class: 'primary', onclick: closeModal }, 'Xong')]);
+}
+
+async function writeNewHandoffAndMove(p, to) {
   const r = await safe(() => R.startMove({ id: p.id, toAccountId: to.id }));
   if (!r) return;
   moveWatch = p.id;
@@ -544,18 +589,7 @@ function renderMove(id) {
     h('button', { onclick: () => { moveWatch = null; modal.close(); } }, 'Để sau'),
     h('button', { class: 'primary', onclick: async () => {
       if (!written && !confirm('Chưa có bàn giao mới. Vẫn hoàn tất và dùng bàn giao gần nhất?')) return;
-      const r = await safe(() => R.completeMove(p.id));
-      if (!r) return;
-      moveWatch = null;
-      if (!hasBridge(r.to)) R.openFiles(p.id);
-      moveAuto = null;
-      if (r.canSend) return resumeSendDialog(p, r.to, r.prompt, 'Đã chuyển xong');
-      openModal('Đã chuyển xong', [
-        h('p', {}, r.autoSent
-          ? `Dự án đã thuộc ${r.to ? r.to.name : '?'}. NuaXospt đã mở chat mới và gửi lời nhắn "làm tiếp". Hãy chắc là bạn đã đăng nhập đúng tài khoản ${r.to ? r.to.name : ''}. Nếu chat mới nằm nhầm trong một Project của Claude, vào Cài đặt chọn "Để tôi mở đúng chỗ rồi bấm Gửi".`
-          : `Dự án đã thuộc ${r.to ? r.to.name : '?'}. Lời nhắn sau đã được sao chép, dán vào cuộc trò chuyện mới:`),
-        h('pre', { class: 'prompt', text: r.prompt }),
-      ], [h('button', { class: 'primary', onclick: closeModal }, 'Xong')]);
+      await finishMove(p);
     } }, 'Hoàn tất'),
   ]);
 }
