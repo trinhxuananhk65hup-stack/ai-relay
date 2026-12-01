@@ -87,6 +87,12 @@ Cầu nối do chính app NuaXospt chạy ở chế độ Node, nên máy bạn 
 
 Chuyển dự án giữa các AI khác hãng, ví dụ từ Claude sang ChatGPT hay Codex, là bình thường. Còn dùng nhiều tài khoản trả phí của **cùng một hãng** để lách giới hạn sử dụng thường vi phạm điều khoản của hãng đó và có thể khiến tài khoản bị khóa. NuaXospt chỉ chuyển dữ liệu dự án trên máy bạn. Bạn tự chịu trách nhiệm về cách dùng tài khoản của mình.
 
+## Sửa và đóng gói trên máy
+
+- Bấm đúp **chay-thu.command** để chạy thử app ngay từ mã nguồn. Lần đầu, lệnh này tự cài thư viện.
+- Bấm đúp **donggoi.command** để đóng gói thành app hoàn chỉnh. Lệnh này cài thư viện, chạy kiểm thử, tạo `NuaXospt.app`, cài vào Applications rồi mở app. Chạy `./donggoi.command dmg` nếu cần thêm file .dmg.
+- Cần có Node.js, bản LTS tải tại [nodejs.org](https://nodejs.org). Nếu máy chưa có, hai lệnh trên sẽ báo và mở trang tải.
+
 ## Phát triển
 
 ```bash
