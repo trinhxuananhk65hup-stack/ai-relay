@@ -63,8 +63,16 @@ export function listTasks(projectId) {
   return parseTasks(text);
 }
 
+let taskSyncHook = null;
+export function setTaskSyncHook(fn) {
+  taskSyncHook = fn;
+}
+
 function save(projectId, data) {
   fs.writeFileSync(tasksPath(projectId), renderTasks(data));
+  if (taskSyncHook) {
+    try { taskSyncHook(projectId); } catch { /* bỏ qua */ }
+  }
   return parseTasks(renderTasks(data));
 }
 

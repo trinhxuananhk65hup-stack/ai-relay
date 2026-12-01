@@ -21,6 +21,7 @@ import { latestSessionsFor, sessionToMarkdown } from './sessions.js';
 import { markAutoSave, linkedProjects, readSharedNotes, NEAR_LIMIT_RULE, ACTIVITY_STATES, PROJECT_CATEGORIES } from './store.js';
 import { tasksSummary } from './tasks.js';
 import { libraryContextForProject } from './library.js';
+import { pullFromWorkdir, syncToWorkdir } from './folder-sync.js';
 
 export const HANDOFF_TEMPLATE = `# Bàn giao: <tên dự án>
 
@@ -98,6 +99,7 @@ function sharedAndLinked(projectId, h2) {
 
 /** Ngữ cảnh đầy đủ (dạng chữ) để dán vào AI không có cầu nối MCP, ví dụ ChatGPT. */
 export function buildContextText(projectId, { logLines = 15 } = {}) {
+  pullFromWorkdir(projectId);
   const p = getProject(projectId);
   const docs = readProjectDocs(projectId);
   const files = listProjectFiles(projectId);
@@ -128,7 +130,12 @@ export function buildContextText(projectId, { logLines = 15 } = {}) {
   if (attach.length) {
     parts.push('', `=== File không chép được vào tin nhắn (ảnh, video, file lớn): ${attach.length} file, tôi sẽ kéo vào nếu bạn cần ===`, ...attach.map((f) => `- ${f.path}`));
   }
-  if (p.folders?.length) parts.push('', ...foldersLines(p).map((l) => l.replace(/^Thư mục/, 'Thư mục trên máy')));
+  if (p.folders?.length) {
+    parts.push('', ...foldersLines(p).map((l) => l.replace(/^Thư mục/, 'Thư mục trên máy')));
+    if (p.workdir) {
+      parts.push('Lưu ý đồng bộ thư mục: trong thư mục chính luôn có sẵn `.nuaxospt/TIEN-DO.md` (cùng `.nuaxospt/STATE.md` và `.nuaxospt/TASKS.md`). Nếu bạn đọc/ghi được thư mục trên máy, hãy đọc `.nuaxospt/TIEN-DO.md` và cập nhật `.nuaxospt/STATE.md` + `.nuaxospt/TASKS.md` sau mỗi bước lớn để dự phòng khi hết token.');
+    }
+  }
   const ts = tasksSummary(projectId);
   if (ts) parts.push('', '=== Công việc (TASKS.md) ===', ts);
   const lib = libraryContextForProject(projectId);
@@ -166,13 +173,14 @@ export function inlineTextFiles(projectId, files, { perFile = 40_000, total = 12
 
 /** Lời nhắn đầu tiên gửi cho AI ở tài khoản B. */
 export function resumePrompt(projectId, account) {
+  pullFromWorkdir(projectId);
   const p = getProject(projectId);
   if (supportsMcp(account)) {
     return [
       `[NuaXospt] Tiếp tục dự án "${p.name}". Dùng công cụ nuaxospt: gọi get_project_context cho dự án "${p.id}".`,
       'Chỉ làm dự án này trong cuộc trò chuyện này, không trộn với dự án hay Project Claude khác.',
       'Đọc kỹ, tóm tắt lại hiện trạng và bước tiếp theo trong 5 đến 10 dòng, rồi chờ tôi xác nhận trước khi làm tiếp.',
-      p.workdir ? `Thư mục làm việc: ${p.workdir}` : '',
+      p.workdir ? `Thư mục làm việc: ${p.workdir} (trong thư mục luôn có sẵn .nuaxospt/TIEN-DO.md đồng bộ tiến độ & bàn giao mới nhất)` : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -211,6 +219,7 @@ export function buildAutoDigest(projectId) {
     `<!-- Tạo tự động từ ${newest.file} lúc ${new Date().toISOString()} -->\n` + md,
   );
   markAutoSave(projectId);
+  syncToWorkdir(projectId);
   for (const s of sessions.slice(0, 2)) {
     const name = `${today(new Date(s.mtimeMs))}-${s.tool}-${String(s.sessionId).slice(0, 8)}.md`;
     fs.writeFileSync(path.join(pp.transcripts, name), sessionToMarkdown(s, { lastN: 200, perMessage: 4000 }));
@@ -220,6 +229,7 @@ export function buildAutoDigest(projectId) {
 
 /** Gói ngữ cảnh trả cho AI qua MCP (get_project_context). */
 export function projectContextForAgent(projectId, { includeDigest = true, logLines = 15 } = {}) {
+  pullFromWorkdir(projectId);
   const p = getProject(projectId);
   const docs = readProjectDocs(projectId);
   const owner = getAccount(p.ownerAccountId);
@@ -264,6 +274,7 @@ export function projectContextForAgent(projectId, { includeDigest = true, logLin
       ? 'Tài khoản đang ở chế độ gần hết gói: gọi write_handoff ngắn gọn sau mỗi bước lớn.'
       : 'Chỉ gọi write_handoff khi người dùng yêu cầu bàn giao hoặc khi bạn thấy cảnh báo sắp hết lượt dùng.',
     'Cần thông tin từ dự án khác: gọi get_project_context với id dự án đó, hoặc search_projects để tìm. Với dự án ĐÃ NỐI, gọi list_linked_files / read_linked_file / copy_linked_file để đọc và dùng file chéo.',
+    p.workdir ? `Dự phòng trực tiếp trong thư mục dự án: NuaXospt luôn đồng bộ 2 chiều tại \`${p.workdir}/.nuaxospt/TIEN-DO.md\` (kèm \`STATE.md\`, \`TASKS.md\`). Kể cả khi không gọi được MCP, bạn vẫn có thể cập nhật trực tiếp các file đó.` : '',
   );
   return out.filter((x) => x !== '').join('\n');
 }

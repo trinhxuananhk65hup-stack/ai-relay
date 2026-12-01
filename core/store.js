@@ -251,11 +251,19 @@ function metaPath(id) {
   return path.join(projectDir(id), FILES.meta);
 }
 
+let folderSyncHook = null;
+export function setFolderSyncHook(fn) {
+  folderSyncHook = fn;
+}
+
 function saveMeta(id, meta) {
   const clean = { ...meta };
   delete clean.dir;
   delete clean.state; // trạng thái hiện tại là suy ra (xem projectActivity), không lưu
   writeJson(metaPath(id), clean);
+  if (folderSyncHook) {
+    try { folderSyncHook(id); } catch { /* bỏ qua nếu thư mục ngoài chưa sẵn sàng */ }
+  }
 }
 
 export function projectPaths(id) {
@@ -547,7 +555,12 @@ export function addDecisions(id, { decisions = [], triedFailed = [] }, agent = '
   const lines = [];
   for (const d of decisions) lines.push(`- [${today()}] Quyết định: ${d} _(${agent})_`);
   for (const t of triedFailed) lines.push(`- [${today()}] Đã thử, không được: ${t} _(${agent})_`);
-  if (lines.length) fs.appendFileSync(p.decisions, lines.join('\n') + '\n');
+  if (lines.length) {
+    fs.appendFileSync(p.decisions, lines.join('\n') + '\n');
+    if (folderSyncHook) {
+      try { folderSyncHook(id); } catch { /* bỏ qua */ }
+    }
+  }
 }
 
 function bullets(list) {

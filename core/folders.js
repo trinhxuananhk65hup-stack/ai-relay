@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const SKIP = new Set(['node_modules', '.git', 'dist', 'out', 'build-cache', '.next', '.cache', '__pycache__', '.venv', 'venv', '.Trash', '.DS_Store']);
+const SKIP = new Set(['node_modules', '.git', '.nuaxospt', 'dist', 'out', 'build-cache', '.next', '.cache', '__pycache__', '.venv', 'venv', '.Trash', '.DS_Store']);
 const TYPES = {
   code: ['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'swift', 'c', 'cpp', 'h', 'cs', 'php', 'sh', 'command', 'html', 'css', 'scss', 'json', 'yml', 'yaml', 'toml', 'sql'],
   video: ['mp4', 'mov', 'mkv', 'avi', 'webm', 'm4v', 'prproj', 'fcpxml', 'drp', 'aep'],

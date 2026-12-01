@@ -393,6 +393,16 @@ async function overviewTab(body, p) {
   fill(filesBox, h('h3', { text: 'Thư mục' }),
     rep.map((f) => h('div', { class: 'small-text' }, h('b', { text: f.label || (f.primary ? 'Thư mục chính' : 'Thư mục') }), ': ',
       f.scan.exists ? `${f.scan.files} file · ${fmtBytes(f.scan.bytes)}${f.git ? ` · git ${f.git.branch}${f.git.changes ? `, ${f.git.changes} thay đổi chưa commit` : ''}` : ''}` : '⚠️ không tìm thấy trên máy')),
+    p.workdirSync?.enabled ? h('div', { class: 'row small-text', style: 'margin:6px 0' },
+      h('span', { class: 'badge ok', title: p.workdirSync.overview || '', text: p.workdirSync.exists ? `✓ Đã lưu .nuaxospt/TIEN-DO.md (${ago(p.workdirSync.syncedAt)})` : '⏳ Sẵn sàng tạo .nuaxospt/TIEN-DO.md' }),
+      h('button', { class: 'small', title: 'Đồng bộ 2 chiều ngay (hút cập nhật mới từ thư mục & ghi lại TIEN-DO.md)', onclick: async () => {
+        const r = await safe(() => R.syncProjectFolder(p.id));
+        if (r) {
+          toast(r.pulled?.length ? `Đã hút cập nhật (${r.pulled.join(', ')}) từ thư mục dự án` : 'Đã đồng bộ .nuaxospt/TIEN-DO.md trong thư mục');
+          refresh(true);
+        }
+      } }, '↻ Đồng bộ'),
+      h('button', { class: 'small', title: 'Mở file .nuaxospt/TIEN-DO.md trong thư mục dự án', onclick: () => safe(() => R.openWorkdirProgress(p.id)) }, '📄 Xem TIEN-DO.md')) : null,
     recent.length ? [h('div', { class: 'muted small-text', text: 'Sửa gần đây:' }), h('ul', { class: 'plain small-text' }, recent.map((r) => h('li', {},
       h('button', { class: 'link', onclick: () => R.revealFile({ id: p.id, folder: r.folder, rel: r.path }) }, r.path), h('span', { class: 'muted', text: ` · ${ago(r.mtime)}` }))))] : null,
     h('button', { class: 'link', onclick: () => go({ ...view, tab: 'files' }) }, 'Xem tất cả →'));

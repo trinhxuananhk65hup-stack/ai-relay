@@ -20,6 +20,7 @@ const names = [
   'linkedFiles', 'copyLinkedFile', 'openLinkedPath',
   'importChatPrompt', 'sendImportPromptToApp', 'importFromMarkdown', 'discoverLocalSessions', 'importLocalSession', 'importFromFolder', 'cloneProject', 'setAccountTokenState',
   'listApiKeys', 'saveApiKey', 'setApiKeyState', 'setDefaultApiKey', 'removeApiKey', 'copyApiKey', 'revealApiKey',
+  'syncProjectFolder', 'openWorkdirProgress',
 ];
 
 const api = {};

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { projectDir } from './paths.js';
 
-const SKIP = new Set(['node_modules', '.git', 'dist', 'out', '.next', '.cache', '__pycache__', '.venv', 'venv', '.DS_Store']);
+const SKIP = new Set(['node_modules', '.git', '.nuaxospt', 'dist', 'out', '.next', '.cache', '__pycache__', '.venv', 'venv', '.DS_Store']);
 const cpDir = (projectId) => path.join(projectDir(projectId), 'checkpoints');
 
 function git(cwd, args, env = {}) {

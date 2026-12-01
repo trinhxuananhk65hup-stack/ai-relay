@@ -27,6 +27,7 @@ import * as autopilot from '../core/autopilot.js';
 import * as library from '../core/library.js';
 import * as importer from '../core/importer.js';
 import * as apiKeysMod from '../core/apikeys.js';
+import * as folderSync from '../core/folder-sync.js';
 import { safeStorage, webContents } from 'electron';
 import os from 'node:os';
 
@@ -198,6 +199,7 @@ function projectView(p) {
     openJobs: jobs.listJobs(p.id, { status: ['queued', 'approval', 'running', 'waiting_result'] }).length,
     chatBusy: chatBusy.has(p.id) || [...threadBusy].some((k) => k.startsWith(`${p.id}/`)),
     threadsRunning: [...threadBusy].filter((k) => k.startsWith(`${p.id}/`)).length,
+    workdirSync: folderSync.workdirSyncStatus(p.id),
   };
 }
 
@@ -792,6 +794,16 @@ const handlers = {
     if (r.canceled) return null;
     return store.replaceProjectFolder(id, folder, r.filePaths[0]);
   },
+  openWorkdirProgress: (id) => {
+    const r = folderSync.pullFromWorkdir(id);
+    if (r?.overview) shell.openPath(r.overview);
+    return r;
+  },
+  syncProjectFolder: (id) => {
+    const r = folderSync.pullFromWorkdir(id);
+    changed();
+    return r;
+  },
   // ---------- kho công cụ ----------
   listTools: () => toolsMod.listTools(),
   toolMeta: () => ({ capabilities: toolsMod.CAPABILITIES, states: toolsMod.TOOL_STATES, providers: toolsMod.API_PROVIDERS, secretsOk: secrets.secretsAvailable() }),
@@ -1138,6 +1150,16 @@ function runAutoSave(force) {
 }
 
 function tick() {
+  try {
+    let anyPulled = false;
+    for (const p of store.listProjects()) {
+      const r = folderSync.pullFromWorkdir(p.id);
+      if (r?.pulled?.length) anyPulled = true;
+    }
+    if (anyPulled) changed();
+  } catch (e) {
+    console.error('Đồng bộ thư mục dự án lỗi:', e);
+  }
   try {
     const r = handoff.runDaily();
     if (r.ran) notify(`daily-${store.today()}`, 'NuaXospt đã chụp lại dự án', `${r.results.length} dự án đã được lưu bản chụp hôm nay (không tốn token).`);
