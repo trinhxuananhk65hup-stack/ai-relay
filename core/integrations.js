@@ -214,21 +214,72 @@ export function antigravityInstalled() {
   }
 }
 
-export function integrationStatus() {
-  return {
+export function resolveConfigPath(p) {
+  const s = String(p || '').trim();
+  if (!s) return '';
+  if (s === '~') return userHome();
+  if (s.startsWith('~/')) return path.join(userHome(), s.slice(2));
+  return path.resolve(s);
+}
+
+/** Cài cầu nối MCP cho BẤT KỲ app AI nào dùng file cấu hình JSON (Claude, Cursor, Windsurf, Gemini CLI, VS Code, app tự thêm…). */
+export function installJsonMcp(filePath, launch, { key = 'mcpServers', label = '' } = {}) {
+  const file = resolveConfigPath(filePath);
+  if (!file) throw new Error('Chưa khai báo đường dẫn file cấu hình MCP cho app AI này.');
+  const cfg = readJson(file);
+  cfg[key] = cfg[key] || {};
+  cfg[key][SERVER_NAME] = jsonEntry(launch);
+  writeJsonSafe(file, cfg);
+  return { file, note: `Thoát hẳn ${label || 'app AI'} rồi mở lại để nhận cầu nối "${SERVER_NAME}".` };
+}
+
+export function jsonMcpInstalled(filePath, { key = 'mcpServers' } = {}) {
+  try {
+    const file = resolveConfigPath(filePath);
+    if (!file) return false;
+    return !!readJson(file)[key]?.[SERVER_NAME];
+  } catch {
+    return false;
+  }
+}
+
+/** Đoạn JSON cấu hình MCP chuẩn để dán vào bất kỳ app AI nào hỗ trợ MCP (kể cả app chỉ cấu hình qua giao diện). */
+export function mcpSnippet(launch) {
+  return JSON.stringify({ mcpServers: { [SERVER_NAME]: jsonEntry(launch) } }, null, 2);
+}
+
+export function integrationStatus(apps = null) {
+  const out = {
     'claude-desktop': { installed: claudeDesktopInstalled(), file: claudeDesktopConfigPath() },
     'claude-code': { installed: claudeCodeInstalled(), file: claudeCodeConfigPath() },
     codex: { installed: codexInstalled(), file: codexConfigPath() },
     cursor: { installed: cursorInstalled(), file: cursorConfigPath() },
     antigravity: { installed: antigravityInstalled(), file: antigravityConfigPath() },
   };
+  if (apps) {
+    for (const ap of Object.values(apps)) {
+      if (out[ap.id]) continue;
+      if (ap.mcpConfigPath) {
+        out[ap.id] = {
+          installed: jsonMcpInstalled(ap.mcpConfigPath, { key: ap.mcpKey || 'mcpServers' }),
+          file: resolveConfigPath(ap.mcpConfigPath),
+          custom: !ap.builtin,
+        };
+      }
+    }
+  }
+  return out;
 }
 
-export function install(kind, launch) {
+export function install(kind, launch, apps = null) {
   if (kind === 'claude-desktop') return installClaudeDesktop(launch);
   if (kind === 'claude-code') return installClaudeCode(launch);
   if (kind === 'codex') return installCodex(launch);
   if (kind === 'cursor') return installCursor(launch);
   if (kind === 'antigravity') return installAntigravity(launch);
-  throw new Error(`Chưa hỗ trợ cài cầu nối cho ${kind}`);
+  const ap = apps?.[kind];
+  if (ap?.mcpConfigPath) {
+    return installJsonMcp(ap.mcpConfigPath, launch, { key: ap.mcpKey || 'mcpServers', label: ap.label });
+  }
+  throw new Error(`App "${ap?.label || kind}" chưa khai báo đường dẫn file cấu hình MCP. Hãy mở Sửa app AI để điền đường dẫn file JSON, hoặc sao chép cấu hình MCP chuẩn.`);
 }

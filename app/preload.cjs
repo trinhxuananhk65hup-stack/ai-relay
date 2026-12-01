@@ -18,7 +18,7 @@ const names = [
   'backupSettings', 'addBackupTarget', 'removeBackupTarget', 'setBackupOptions', 'backupNow', 'history', 'projectAt', 'restoreProjectAt', 'restoreFrom',
   'listLibrary', 'saveLibraryItem', 'deleteLibraryItem', 'importLibraryFile', 'extractLibraryFromProject', 'setProjectLibrary', 'applyLibraryToProjects', 'openLibraryFile',
   'linkedFiles', 'copyLinkedFile', 'openLinkedPath',
-  'importChatPrompt', 'sendImportPromptToApp', 'importFromMarkdown', 'discoverLocalSessions', 'importLocalSession', 'importFromFolder', 'cloneProject',
+  'importChatPrompt', 'sendImportPromptToApp', 'importFromMarkdown', 'discoverLocalSessions', 'importLocalSession', 'importFromFolder', 'cloneProject', 'setAccountTokenState',
 ];
 
 const api = {};

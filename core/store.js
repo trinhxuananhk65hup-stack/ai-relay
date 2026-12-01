@@ -128,7 +128,7 @@ export function saveApp(id, data) {
   const all = mergeApps(cfg.apps);
   const base = id && all[id] ? all[id] : BUILTIN_APPS.other;
   const clean = cleanProfile(data, base);
-  const keep = ['label', 'appName', 'url', 'newChatKey', 'sendKey', 'focusKey', 'openDelay', 'aliases', 'limitHint'];
+  const keep = ['label', 'appName', 'url', 'bridge', 'mcpConfigPath', 'mcpKey', 'newChatKey', 'sendKey', 'focusKey', 'openDelay', 'aliases', 'limitHint'];
   const stored = Object.fromEntries(keep.map((k) => [k, clean[k]]));
   if (!id) {
     const b = slugify(clean.label);
@@ -208,13 +208,20 @@ export function updateAccount(id, patch) {
 export const NEAR_LIMIT_RULE =
   'TÀI KHOẢN NÀY ĐÃ DÙNG TỚI KHOẢNG 95% GÓI. Từ giờ, sau mỗi bước lớn (xong một phần việc, chốt một quyết định, tạo/sửa file quan trọng), hãy gọi write_handoff với bản bàn giao NGẮN GỌN (vài gạch đầu dòng mỗi mục) để nếu bị cắt giữa chừng thì tài khoản khác làm tiếp được ngay.';
 
-/** Bật/tắt chế độ "Đã tới 95%" cho một tài khoản (người dùng tự gạt khi thấy Claude báo mức dùng). */
+/** Bật/tắt chế độ "Đã tới 95%" cho một tài khoản (người dùng tự gạt khi thấy AI báo mức dùng). */
 export function setAccountNearLimit(id, on) {
+  return setAccountTokenState(id, on ? 'near' : 'ready');
+}
+
+/** Đặt trạng thái token của một tài khoản: 'ready' (Sẵn sàng), 'near' (Gần hết 95%), 'exhausted' (Hết token). */
+export function setAccountTokenState(id, state) {
+  if (!['ready', 'near', 'exhausted'].includes(state)) throw new Error('Trạng thái token không hợp lệ');
   const cfg = loadConfig();
   const acc = cfg.accounts.find((a) => a.id === id);
   if (!acc) throw new Error(`Không tìm thấy tài khoản ${id}`);
-  acc.nearLimit = !!on;
-  acc.nearLimitSince = on ? now() : null;
+  acc.tokenState = state;
+  acc.nearLimit = state !== 'ready';
+  acc.nearLimitSince = state === 'ready' ? null : acc.nearLimitSince || now();
   saveConfig(cfg);
   return acc;
 }

@@ -60,3 +60,36 @@ test('stripCodexBlock xoá cả bảng con', () => {
   const t = 'a = 1\n[mcp_servers.nuaxospt]\ncommand = "x"\n[mcp_servers.nuaxospt.env]\nK = "v"\n[other]\nb = 2\n';
   assert.equal(integ.stripCodexBlock(t), 'a = 1\n[other]\nb = 2\n');
 });
+
+test('cầu nối MCP tổng quát: thêm AI bất kỳ với đường dẫn JSON và key tuỳ chọn, cài 1 bấm', async () => {
+  const store = await import('../core/store.js');
+  const custom = store.saveApp(null, {
+    label: 'Zed AI',
+    appName: 'Zed',
+    bridge: 'mcp',
+    mcpConfigPath: '~/.config/zed/settings.json',
+    mcpKey: 'context_servers',
+  });
+  const apps = store.listApps();
+  const before = integ.integrationStatus(apps);
+  assert.ok(before[custom.id]);
+  assert.equal(before[custom.id].installed, false);
+  assert.equal(before[custom.id].custom, true);
+
+  integ.install(custom.id, launch, apps);
+  const after = integ.integrationStatus(apps);
+  assert.equal(after[custom.id].installed, true);
+
+  const written = JSON.parse(fs.readFileSync(after[custom.id].file, 'utf8'));
+  assert.equal(written.context_servers.nuaxospt.command, launch.command);
+
+  const snippet = JSON.parse(integ.mcpSnippet(launch));
+  assert.equal(snippet.mcpServers.nuaxospt.env.AI_RELAY_MCP, '1');
+
+  const acc = store.addAccount({ email: 'zed@test.com', aiName: 'Zed AI', kind: custom.id });
+  assert.equal(store.setAccountTokenState(acc.id, 'near').nearLimit, true);
+  assert.equal(store.setAccountTokenState(acc.id, 'exhausted').tokenState, 'exhausted');
+  assert.equal(store.setAccountTokenState(acc.id, 'ready').nearLimit, false);
+  store.removeAccount(acc.id);
+  store.resetApp(custom.id);
+});

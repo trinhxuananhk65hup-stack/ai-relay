@@ -217,21 +217,76 @@ function projectTile(p) {
     h('div', { class: 'muted small-text', text: `Bàn giao: ${ago(p.lastHandoffAt)} · Cập nhật: ${ago(p.updatedAt)}` }));
 }
 
-// ---------- Kho AI: tài khoản gộp theo loại AI (kéo dự án để chuyển) ----------
+// ---------- Kho AI: lưới gọn theo loại AI (bình đẳng mọi AI, không khung kéo-thả trống rỗng) ----------
+function mcpSnippetDialog() {
+  openModal('📋 Cấu hình cầu nối MCP chuẩn (cho mọi app AI)', [
+    h('p', { class: 'muted small-text', text: 'Bất kỳ app AI nào hỗ trợ giao thức MCP (Claude, Antigravity, Cursor, Windsurf, VS Code, Zed, Cherry Studio, LM Studio…) đều dùng được đoạn cấu hình chuẩn này. Dán vào phần MCP Servers của app đó rồi mở lại app:' }),
+    copyBox(S.mcpSnippet || ''),
+    h('p', { class: 'muted small-text', text: 'Mẹo: nếu app lưu cấu hình ở một file JSON trên máy, hãy vào "+ Thêm app AI" điền đường dẫn file đó để NuaXospt tự cài chỉ bằng 1 bấm.' }),
+  ], [h('button', { class: 'primary', onclick: closeModal }, 'Đóng')]);
+}
+
 function aiView() {
-  const board = h('div', { class: 'board' });
+  if (!S.accounts.length) {
+    return h('div', { class: 'panel' },
+      h('p', { class: 'muted', text: 'Chưa có tài khoản AI nào. Bấm "+ Tài khoản AI" để thêm các tài khoản bạn đang dùng (Claude, Antigravity, ChatGPT, Gemini, Windsurf, hoặc bất kỳ AI nào khác).' }));
+  }
   const groups = new Map();
   for (const a of S.accounts) {
     if (!groups.has(a.kind)) groups.set(a.kind, []);
     groups.get(a.kind).push(a);
   }
-  const cols = [...groups].map(([kind, accounts]) => groupColumn(kind, accounts));
-  const unassigned = S.projects.filter((p) => !p.ownerAccountId || !acc(p.ownerAccountId));
-  if (unassigned.length || !S.accounts.length) cols.push(column(null));
-  fill(board, ...cols);
-  return h('div', { class: 'ai-view' },
-    h('p', { class: 'muted small-text', text: 'Các AI là nhân công làm dự án cho bạn. Kéo thẻ dự án sang tài khoản khác để chuyển việc (ví dụ khi tài khoản hết token).' }),
-    board);
+  const cards = [...groups].map(([kind, accounts]) => {
+    const ap = S.kinds[kind];
+    const integ = S.integrations[kind];
+    const bridgeEl = integ
+      ? (integ.installed
+        ? h('span', { class: 'badge ok', title: integ.file, text: '✓ Đã cài cầu nối' })
+        : h('button', { class: 'small primary', onclick: async () => {
+          const r = await safe(() => R.installBridge(kind));
+          if (r) { toast(r.note || 'Đã cài cầu nối'); refresh(true); }
+        } }, 'Cài cầu nối'))
+      : h('button', { class: 'small', title: 'Khai báo file JSON cầu nối MCP hoặc sửa phím dán cho app này', onclick: () => appDialog(kind) }, '⚙️ Cầu nối / App');
+
+    const rows = accounts.map((a) => {
+      const state = a.tokenState || (a.nearLimit ? 'near' : 'ready');
+      const ps = S.projects.filter((p) => p.ownerAccountId === a.id);
+      const tokenSel = h('select', {
+        class: `small-select tok-${state}`,
+        title: 'Trạng thái lượt dùng / token của tài khoản này',
+        onchange: async (e) => {
+          const st = e.target.value;
+          await safe(() => R.setAccountTokenState({ id: a.id, state: st }),
+            st === 'ready' ? `${a.name}: Sẵn sàng` : st === 'near' ? `${a.name}: Gần hết 95% (AI sẽ tự ghi bàn giao ngắn)` : `${a.name}: Đã đánh dấu Hết token`);
+          refresh(true);
+        },
+      },
+      h('option', { value: 'ready', selected: state === 'ready' }, '🟢 Sẵn sàng'),
+      h('option', { value: 'near', selected: state === 'near' }, '🟠 Gần hết 95%'),
+      h('option', { value: 'exhausted', selected: state === 'exhausted' }, '🔴 Hết token'));
+
+      return h('div', { class: 'ai-acc-row' },
+        h('div', { class: 'ai-acc-top' },
+          h('div', { class: 'col-name', title: [a.name, a.note].filter(Boolean).join('\n') },
+            h('div', { class: 'acct-email', text: a.email || a.name }),
+            a.aiName && a.aiName !== kindLabel(a.kind) ? h('div', { class: 'col-email', text: a.aiName }) : null),
+          h('div', { class: 'row', style: 'flex-wrap:nowrap' },
+            tokenSel,
+            a.app ? h('button', { class: 'small', title: `Mở ${a.app}`, onclick: () => R.openAiApp(a.id) }, 'Mở') : null,
+            h('button', { class: 'small', title: 'Sửa tài khoản', onclick: () => accountDialog(a) }, '✎'))),
+        ps.length ? h('div', { class: 'chips', style: 'margin-top:4px' }, ps.map((p) =>
+          h('button', { class: 'small', title: `Mở dự án "${p.name}"`, onclick: () => go({ name: 'project', id: p.id, tab: 'overview' }) }, `📁 ${p.name}`))) : null);
+    });
+
+    return h('section', { class: 'panel ai-group' },
+      h('div', { class: 'ms-head' },
+        h('h3', { text: ap?.label || kindLabel(kind) }),
+        h('span', { class: 'badge', text: `${accounts.length} tài khoản` }),
+        h('div', { class: 'row' }, bridgeEl)),
+      h('div', { class: 'ai-acc-list' }, rows));
+  });
+
+  return h('div', { class: 'ai-grid' }, cards);
 }
 
 // ---------- Trang một dự án (6 tab gọn gàng cho mô hình Trung tâm chỉ huy) ----------
@@ -492,121 +547,6 @@ function renderBanners() {
   fill($('#banners'), ...b);
 }
 
-// Một cột cho một loại AI; bên trong mỗi tài khoản là một khối riêng (thả dự án vào khối nào thì chuyển sang tài khoản đó).
-function groupColumn(kind, accounts) {
-  const meta = [h('span', { class: 'badge', text: `${accounts.length} tài khoản` })];
-  if (hasBridge(accounts[0])) {
-    const ok = S.integrations[kind]?.installed;
-    meta.push(h('span', { class: 'badge ' + (ok ? 'ok' : 'warn'), text: ok ? 'Đã cài cầu nối' : 'Chưa cài cầu nối' }));
-  }
-  return h('section', { class: 'column', 'data-kind': kind },
-    h('div', { class: 'col-head' },
-      h('div', { class: 'col-title' }, h('div', { class: 'col-name' }, h('h2', { text: kindLabel(kind) }))),
-      h('div', { class: 'col-meta' }, meta)),
-    h('div', { class: 'col-body' }, accounts.map(accountBlock)));
-}
-
-function accountBlock(a) {
-  const projects = S.projects.filter((p) => p.ownerAccountId === a.id);
-  const meta = [];
-  if (S.kinds[a.kind]?.bridge === 'mcp' || a.kind === 'claude-code') {
-    meta.push(h('button', {
-      class: 'small ' + (a.nearLimit ? 'primary' : ''),
-      title: a.nearLimit ? 'Bấm để tắt chế độ gần hết gói' : `Bấm khi ${kindLabel(a.kind)} báo đã dùng 95% gói. ${S.kinds[a.kind]?.limitHint || ''}`,
-      onclick: () => toggleNearLimit(a),
-    }, a.nearLimit ? `Đã tới 95% · ${ago(a.nearLimitSince)}` : 'Đã tới 95%?'));
-  }
-  if (a.kind === 'codex' && S.usage?.codex) {
-    const pct = Math.round(S.usage.codex.maxPercent);
-    meta.push(h('span', { class: 'badge ' + (S.usage.codex.nearLimit ? 'warn' : ''), text: `Đã dùng ${pct}%` }));
-  }
-  const title = a.email || a.name;
-  const sub = a.aiName && a.aiName !== kindLabel(a.kind) ? a.aiName : '';
-  const block = h('div', { class: 'acct', 'data-account': a.id },
-    h('div', { class: 'acct-head' },
-      h('div', { class: 'col-name', title: [a.name, a.note].filter(Boolean).join('\n') },
-        h('div', { class: 'acct-email', text: title }),
-        sub ? h('div', { class: 'col-email', text: sub }) : null),
-      h('div', { class: 'row' },
-        a.app ? h('button', { class: 'small', title: `Mở ${a.app}`, onclick: () => R.openAiApp(a.id) }, 'Mở') : null,
-        h('button', { class: 'small', title: 'Sửa tài khoản', onclick: () => accountDialog(a) }, '✎'))),
-    meta.length ? h('div', { class: 'col-meta' }, meta) : null,
-    h('div', { class: 'acct-body' },
-      projects.length ? projects.map(card) : h('div', { class: 'col-empty', text: 'Thả dự án vào đây để chuyển sang tài khoản này' })));
-  block.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    block.classList.add('drop');
-  });
-  block.addEventListener('dragleave', (e) => {
-    if (!block.contains(e.relatedTarget)) block.classList.remove('drop');
-  });
-  block.addEventListener('drop', (e) => {
-    e.preventDefault();
-    block.classList.remove('drop');
-    const id = e.dataTransfer.getData('text/nuaxospt-project');
-    const p = S.projects.find((x) => x.id === id);
-    if (p && p.ownerAccountId !== a.id) startMove(p, a);
-  });
-  return block;
-}
-
-// Cột "Chưa gán tài khoản" (dùng khi chưa có tài khoản hoặc có dự án mồ côi).
-function column() {
-  const projects = S.projects.filter((p) => !p.ownerAccountId || !acc(p.ownerAccountId));
-  return h('section', { class: 'column', 'data-account': '' },
-    h('div', { class: 'col-head' },
-      h('div', { class: 'col-title' }, h('h2', { text: 'Chưa gán tài khoản' })),
-      h('div', { class: 'col-meta' }, h('span', { class: 'badge', text: 'Kéo dự án vào tài khoản AI' }))),
-    h('div', { class: 'col-body' },
-      projects.length ? projects.map(card) : h('div', { class: 'col-empty', text: 'Không có dự án' })));
-}
-
-function card(p) {
-  const pending = p.pendingHandoff;
-  const el = h('article', { class: 'card' + (pending ? ' pending' : ''), draggable: 'true' },
-    h('h3', { text: p.name, class: 'clickable', onclick: () => go({ name: 'project', id: p.id, tab: 'overview' }) }),
-    p.goal ? h('p', { class: 'goal', text: p.goal }) : null,
-    pending ? h('div', { class: 'pending-note', text: `Đang chuyển sang ${acc(pending.toAccountId)?.name || '?'}${pending.writtenAt ? ' · đã có bàn giao' : ' · chờ bàn giao'}` }) : null,
-    h('div', { class: 'meta' },
-      h('span', { text: `Bàn giao: ${ago(p.lastHandoffAt)}` }),
-      h('span', { text: `${p.files} file` }),
-      resumeLine(p),
-      p.links?.length ? h('span', { text: `🔗 ${p.links.length} nối` }) : null,
-      p.digestNewer ? h('span', { class: 'badge warn', text: 'Có tóm tắt tự động mới' }) : null),
-    h('div', { class: 'row' },
-      pending
-        ? h('button', { class: 'small primary', onclick: () => { moveWatch = p.id; moveKey = ''; refresh(); } }, 'Tiếp tục chuyển')
-        : h('button', { class: 'small', title: 'Nhờ AI đang dùng viết bàn giao', onclick: () => handoffNow(p) }, 'Bàn giao'),
-      h('button', { class: 'small', title: 'Mở app AI và gửi lời nhắn làm tiếp', onclick: () => copyResume(p) }, 'Làm tiếp'),
-      h('button', { class: 'small', onclick: () => go({ name: 'project', id: p.id, tab: 'overview' }) }, 'Mở')));
-  el.addEventListener('dragstart', (e) => {
-    e.dataTransfer.setData('text/nuaxospt-project', p.id);
-    el.classList.add('dragging');
-  });
-  el.addEventListener('dragend', () => el.classList.remove('dragging'));
-  return el;
-}
-
-// ---------- chế độ gần hết gói (Claude) ----------
-async function toggleNearLimit(a) {
-  const r = await safe(() => R.setNearLimit({ id: a.id, on: !a.nearLimit }));
-  if (!r) return;
-  await refresh();
-  if (!r.prompt) {
-    toast(`Đã tắt chế độ gần hết gói cho ${a.name}`);
-    return;
-  }
-  openModal(`${a.name}: đã tới 95%`, [
-    h('p', {}, 'Từ giờ, Claude sẽ tự ghi một bản bàn giao ngắn sau mỗi bước lớn cho các dự án của tài khoản này (tốn vài trăm token mỗi lần).'),
-    h('p', {}, 'Nếu đang có cuộc trò chuyện mở, hãy dán lời nhắn sau vào đó (đã sao chép sẵn) để Claude áp dụng ngay:'),
-    copyBox(r.prompt),
-    h('p', { class: 'muted small-text', text: 'Cuộc trò chuyện mới sẽ tự biết qua cầu nối, không cần dán. Khi gói được làm mới, bấm lại nút để tắt.' }),
-  ], [
-    h('button', { onclick: () => R.openAiApp('claude-desktop') }, 'Mở Claude'),
-    h('button', { class: 'primary', onclick: closeModal }, 'Xong'),
-  ]);
-}
-
 // ---------- tài khoản ----------
 // Đoán app AI từ tên con AI người dùng gõ (theo từ khoá của từng hồ sơ app, khớp dài nhất).
 function guessKind(aiName) {
@@ -672,12 +612,17 @@ function accountDialog(a = null) {
   (a ? aiName : email).focus();
 }
 
-/** Sửa hồ sơ một app AI (hoặc thêm app mới khi id = null). */
-function appDialog(id) {
-  const ap = id ? S.kinds[id] : { label: '', appName: '', url: '', newChatKey: '', sendKey: 'enter', openDelay: 1.5, aliases: [], limitHint: '', bridge: 'none' };
+/** Sửa hồ sơ một app AI (hoặc thêm app mới khi id = null). Mọi AI đều bình đẳng, đều khai báo được cầu nối MCP. */
+function appDialog(id, { defaultBridge = 'none', returnToSettings = false } = {}) {
+  const ap = id ? S.kinds[id] : { label: '', appName: '', url: '', newChatKey: '', sendKey: 'enter', openDelay: 1.5, aliases: [], limitHint: '', bridge: defaultBridge, mcpConfigPath: '', mcpKey: 'mcpServers' };
   const f = (v, ph, type = 'text') => h('input', { type, value: v ?? '', placeholder: ph });
-  const label = f(ap.label, 'Ví dụ: Kimi');
-  const appName = f(ap.appName, 'Đúng tên trong thư mục Applications, ví dụ "Perplexity". Để trống nếu chỉ dùng web');
+  const label = f(ap.label, 'Ví dụ: Windsurf, Kimi, Cherry Studio, Zed…');
+  const bridgeSel = h('select', {},
+    h('option', { value: 'mcp', selected: ap.bridge === 'mcp' || ap.bridge === 'cli' }, '🔌 Có cầu nối MCP (AI tự đọc/ghi bộ nhớ dự án)'),
+    h('option', { value: 'none', selected: ap.bridge === 'none' }, '📋 Không có cầu nối (mở app, tự dán và gửi)'));
+  const mcpPath = f(ap.mcpConfigPath || '', 'Ví dụ: ~/.codeium/windsurf/mcp_config.json (để trống nếu dán cấu hình trong giao diện app)');
+  const mcpKey = f(ap.mcpKey || 'mcpServers', 'mcpServers (hoặc servers / context_servers)');
+  const appName = f(ap.appName, 'Đúng tên trong thư mục Applications, ví dụ "Windsurf". Để trống nếu chỉ dùng web');
   const url = f(ap.url, 'https://… (mở khi không có app trên Mac)');
   const newChat = f(ap.newChatKey, 'Ví dụ: cmd+n, cmd+shift+o. Để trống nếu không có');
   newChat.setAttribute('list', 'nx-keys');
@@ -686,15 +631,16 @@ function appDialog(id) {
   const send = h('select', {}, [['enter', 'Enter'], ['cmd+enter', 'Cmd + Enter'], ['ctrl+enter', 'Ctrl + Enter']].map(([v, t]) => h('option', { value: v, selected: ap.sendKey === v }, t)));
   const delay = f(String(ap.openDelay ?? 1.5), '', 'number');
   delay.setAttribute('step', '0.5');
-  const aliases = f((ap.aliases || []).join(', '), 'Ví dụ: kimi, moonshot');
+  const aliases = f((ap.aliases || []).join(', '), 'Ví dụ: windsurf, codeium');
   const hint = f(ap.limitHint, 'Ví dụ: app báo "đã đạt giới hạn"');
-  const foot = [h('button', { onclick: () => settingsDialog() }, 'Quay lại')];
+  const doneNav = () => (returnToSettings ? settingsDialog() : closeModal());
+  const foot = [h('button', { onclick: doneNav }, returnToSettings ? 'Quay lại' : 'Huỷ')];
   if (id && ap.edited) {
     foot.push(h('button', { onclick: async () => {
       if (!ap.builtin && !confirm(`Xoá app "${ap.label}"?`)) return;
       if (await safe(() => R.resetApp(id), ap.builtin ? 'Đã khôi phục mặc định' : 'Đã xoá app')) {
         await refresh();
-        settingsDialog();
+        doneNav();
       }
     } }, ap.builtin ? 'Khôi phục mặc định' : 'Xoá app'));
   }
@@ -702,26 +648,31 @@ function appDialog(id) {
     foot.push(h('button', { title: 'Mở app và dán thử một dòng, không gửi', onclick: () => safe(() => R.testPaste(id)).then((r) => r && toast(r.ok ? `Đã dán thử vào ${ap.label} (không gửi)` : `Chưa được: ${r.error || ''}`, !r.ok)) }, 'Dán thử'));
   }
   foot.push(h('button', { class: 'primary', onclick: async () => {
-    const data = { label: label.value, appName: appName.value, url: url.value, newChatKey: newChat.value, focusKey: focusK.value, sendKey: send.value, openDelay: Number(delay.value), aliases: aliases.value, limitHint: hint.value };
-    if (await safe(() => R.saveApp({ id, data }), 'Đã lưu thông tin app')) {
+    const data = {
+      label: label.value, bridge: bridgeSel.value, mcpConfigPath: mcpPath.value.trim(), mcpKey: mcpKey.value.trim() || 'mcpServers',
+      appName: appName.value, url: url.value, newChatKey: newChat.value, focusKey: focusK.value, sendKey: send.value,
+      openDelay: Number(delay.value), aliases: aliases.value, limitHint: hint.value,
+    };
+    if (await safe(() => R.saveApp({ id, data }), 'Đã lưu thông tin app AI')) {
       await refresh();
-      settingsDialog();
+      doneNav();
     }
   } }, 'Lưu'));
-  openModal(id ? `App AI: ${ap.label}` : 'Thêm app AI', [
-    ap.bridge !== 'none'
-      ? h('p', { class: 'muted small-text', text: 'App này có cầu nối: AI tự đọc và ghi bộ nhớ dự án. Phần dưới chỉ dùng để mở app và gửi lời nhắn.' })
-      : h('p', { class: 'muted small-text', text: 'App này không có cầu nối: NuaXospt mở app, dán toàn bộ ngữ cảnh dự án vào ô chat rồi gửi (cần quyền Trợ năng).' }),
+  openModal(id ? `App AI: ${ap.label}` : 'Thêm app AI mới', [
+    h('p', { class: 'muted small-text', text: 'Mọi app AI đều bình đẳng: nếu app hỗ trợ giao thức MCP, điền đường dẫn file JSON cấu hình MCP để NuaXospt cài cầu nối chỉ bằng 1 bấm; nếu không, NuaXospt sẽ mở app và dán ngữ cảnh tự động.' }),
     h('label', {}, 'Tên hiển thị'), label,
+    h('label', {}, 'Kiểu kết nối'), bridgeSel,
+    h('label', {}, 'Đường dẫn file cấu hình MCP (JSON) ', h('span', { class: 'hint', text: '(hỗ trợ ~/… — dùng cho mọi app có MCP)' })), mcpPath,
+    h('label', {}, 'Tên mục chứa MCP trong file JSON ', h('span', { class: 'hint', text: '(mặc định: mcpServers; VS Code dùng servers; Zed dùng context_servers)' })), mcpKey,
     h('label', {}, 'Tên app trên Mac'), appName,
     h('label', {}, 'Địa chỉ web'), url,
     h('label', {}, 'Phím mở chat mới ', h('span', { class: 'hint', text: '(dùng khi bật "Tự mở chat mới" trong Cài đặt)' })), newChat,
     h('datalist', { id: 'nx-keys' }, ['cmd+n', 'cmd+shift+o', 'cmd+k', 'cmd+l', 'cmd+shift+n', 'cmd+t', 'escape', 'shift+escape'].map((k) => h('option', { value: k }))),
-    h('label', {}, 'Phím đưa con trỏ vào ô chat ', h('span', { class: 'hint', text: '(thường để trống: NuaXospt tự tìm ô chat và kiểm tra chữ đã vào đúng ô trước khi gửi)' })), focusK,
+    h('label', {}, 'Phím đưa con trỏ vào ô chat ', h('span', { class: 'hint', text: '(thường để trống: NuaXospt tự tìm ô chat)' })), focusK,
     h('label', {}, 'Phím gửi tin nhắn'), send,
-    h('label', {}, 'Chờ app mở (giây) ', h('span', { class: 'hint', text: '(tăng lên nếu app mở chậm và bị dán hụt)' })), delay,
-    h('label', {}, 'Từ khoá nhận ra app ', h('span', { class: 'hint', text: '(khi bạn gõ tên con AI có từ này, NuaXospt tự chọn app này)' })), aliases,
-    h('label', {}, 'Dấu hiệu sắp hết lượt ', h('span', { class: 'hint', text: '(để nhắc bạn bấm "Đã tới 95%")' })), hint,
+    h('label', {}, 'Chờ app mở (giây)'), delay,
+    h('label', {}, 'Từ khoá nhận ra app'), aliases,
+    h('label', {}, 'Dấu hiệu sắp hết lượt'), hint,
   ], foot);
 }
 
@@ -1106,16 +1057,19 @@ function settingsDialog() {
       } }, s.installed ? 'Cài lại' : 'Cài cầu nối'));
   });
   openModal('Cài đặt', [
-    h('h3', { text: 'Cầu nối cho AI' }),
-    h('p', { class: 'muted small-text', text: 'Cho phép Claude Desktop, Claude Code và Codex tự đọc và ghi bộ nhớ dự án. Sau khi cài, thoát hẳn app AI rồi mở lại. ChatGPT chưa hỗ trợ kiểu cầu nối này, NuaXospt sẽ dùng cách sao chép và dán.' }),
+    h('h3', { text: 'Cầu nối MCP cho mọi AI' }),
+    h('p', { class: 'muted small-text', text: 'Bất kỳ app AI nào hỗ trợ giao thức MCP đều có thể kết nối bình đẳng với NuaXospt để tự đọc/ghi dự án. Bạn có thể cài 1 chạm cho các app dưới đây, thêm đường dẫn file JSON cho bất kỳ AI mới nào, hoặc sao chép cấu hình MCP chuẩn để dán trực tiếp vào app AI.' }),
     bridges,
+    h('div', { class: 'row', style: 'margin-top:8px' },
+      h('button', { class: 'small', onclick: () => appDialog(null, { defaultBridge: 'mcp', returnToSettings: true }) }, '+ Thêm cầu nối cho AI khác'),
+      h('button', { class: 'small', onclick: () => mcpSnippetDialog() }, '📋 Sao chép cấu hình MCP chuẩn (JSON)')),
     h('h3', { text: 'Ứng dụng AI' }),
-    h('p', { class: 'muted small-text', text: 'Thông tin để NuaXospt mở app, mở chat mới và tự gửi lời nhắn. Sửa nếu app của bạn dùng phím tắt khác, hoặc thêm app AI chưa có trong danh sách.' }),
+    h('p', { class: 'muted small-text', text: 'Danh sách app AI không giới hạn: cấu hình cách mở app, cầu nối MCP hoặc phím tắt dán tự động.' }),
     h('div', { class: 'links apps-list' }, Object.values(S.kinds).filter((k) => k.id !== 'other').map((k) => h('div', { class: 'bridge-row' },
       h('div', {}, h('b', { text: k.label }), k.edited ? h('span', { class: 'badge', text: k.builtin ? 'đã sửa' : 'tự thêm' }) : null,
-        h('div', { class: 'muted small-text', text: [k.appName ? `App: ${k.appName}` : k.url ? `Web: ${k.url}` : 'Chưa có app/web', k.bridge === 'none' ? 'tự dán' : 'có cầu nối', k.newChatKey ? `chat mới: ${k.newChatKey}` : ''].filter(Boolean).join(' · ') })),
-      h('button', { class: 'small', onclick: () => appDialog(k.id) }, 'Sửa')))),
-    h('button', { class: 'small', onclick: () => appDialog(null) }, '+ Thêm app AI'),
+        h('div', { class: 'muted small-text', text: [k.appName ? `App: ${k.appName}` : k.url ? `Web: ${k.url}` : 'Chưa có app/web', k.bridge === 'none' ? 'tự dán' : 'có cầu nối MCP', k.newChatKey ? `chat mới: ${k.newChatKey}` : ''].filter(Boolean).join(' · ') })),
+      h('button', { class: 'small', onclick: () => appDialog(k.id, { returnToSettings: true }) }, 'Sửa')))),
+    h('button', { class: 'small', onclick: () => appDialog(null, { returnToSettings: true }) }, '+ Thêm app AI'),
     h('h3', { text: 'Bàn giao tự động' }),
     h('label', {}, 'Giờ chụp lại hằng ngày ', h('span', { class: 'hint', text: '(không gọi AI, không tốn token; app cần đang chạy)' })), time,
     h('label', {}, 'Tự lưu liên tục khi đã dùng từ (%) ', h('span', { class: 'hint', text: '(Codex: đọc % trên máy; Claude Code: khi báo sắp hết lượt)' })), thr,

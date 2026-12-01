@@ -238,7 +238,8 @@ function fullState() {
     },
     usage,
     autoSave,
-    integrations: integ.integrationStatus(),
+    integrations: integ.integrationStatus(store.listApps()),
+    mcpSnippet: integ.mcpSnippet(mcpLaunch()),
     appPath: app.getAppPath(),
     runningFromDmg: app.getAppPath().startsWith('/Volumes/'),
     isDev: !app.isPackaged,
@@ -731,7 +732,12 @@ const handlers = {
   openDoc: ({ id, doc }) => shell.openPath(store.projectPaths(id)[doc]),
   openHome: () => shell.openPath(relayHome()),
   openAiApp: (kind) => openAiApp(kind),
-  installBridge: (kind) => integ.install(kind, mcpLaunch()),
+  installBridge: (kind) => integ.install(kind, mcpLaunch(), store.listApps()),
+  setAccountTokenState: ({ id, state }) => {
+    const acc = store.setAccountTokenState(id, state);
+    changed();
+    return acc;
+  },
   updateSettings: (patch) => {
     if (patch.openAtLogin !== undefined) app.setLoginItemSettings({ openAtLogin: !!patch.openAtLogin });
     return store.updateSettings(patch);

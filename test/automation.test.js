@@ -112,11 +112,14 @@ test('hồ sơ app: phím tắt, web không có app, sửa/thêm/xoá app', asyn
   assert.equal(apps.guessApp(store.listApps(), 'Claude Code Max'), 'claude-code');
   assert.equal(apps.guessApp(store.listApps(), 'Gemini Ultra'), 'gemini');
   assert.equal(apps.guessApp(store.listApps(), 'Kimi'), 'other');
-  // sửa app có sẵn: không đổi được cầu nối
-  const g = store.saveApp('gemini', { label: 'Gemini', appName: 'Gemini', newChatKey: 'Cmd+N', bridge: 'mcp' });
+  // sửa app có sẵn: mọi AI đều bình đẳng, có thể bật cầu nối MCP và đặt lại về mặc định
+  const g = store.saveApp('gemini', { label: 'Gemini', appName: 'Gemini', newChatKey: 'Cmd+N', bridge: 'mcp', mcpConfigPath: '~/.gemini/mcp.json' });
   assert.equal(g.newChatKey, 'cmd+n');
-  assert.equal(g.bridge, 'none');
-  assert.equal(store.resetApp('gemini').newChatKey, 'cmd+shift+o');
+  assert.equal(g.bridge, 'mcp');
+  assert.equal(g.mcpConfigPath, '~/.gemini/mcp.json');
+  const resetG = store.resetApp('gemini');
+  assert.equal(resetG.newChatKey, 'cmd+shift+o');
+  assert.equal(resetG.bridge, 'none');
   // thêm app mới
   const k = store.saveApp(null, { label: 'Kimi', url: 'https://kimi.com', aliases: 'kimi, moonshot' });
   assert.equal(k.id, 'kimi');

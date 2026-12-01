@@ -46,7 +46,20 @@ export const BUILTIN_APPS = {
   cursor: {
     label: 'Cursor', appName: 'Cursor', url: 'https://cursor.com', bridge: 'mcp',
     newChatKey: 'cmd+l', sendKey: 'enter', openDelay: 1.5, aliases: ['cursor'],
+    mcpConfigPath: '~/.cursor/mcp.json', mcpKey: 'mcpServers',
     limitHint: 'Cursor báo đã hết lượt yêu cầu nhanh (fast requests).',
+  },
+  windsurf: {
+    label: 'Windsurf', appName: 'Windsurf', url: 'https://windsurf.com', bridge: 'mcp',
+    newChatKey: 'cmd+l', sendKey: 'enter', openDelay: 1.5, aliases: ['windsurf', 'codeium'],
+    mcpConfigPath: '~/.codeium/windsurf/mcp_config.json', mcpKey: 'mcpServers',
+    limitHint: '',
+  },
+  'gemini-cli': {
+    label: 'Gemini CLI', appName: '', url: '', bridge: 'mcp',
+    newChatKey: '', sendKey: 'enter', openDelay: 0, aliases: ['gemini cli'],
+    mcpConfigPath: '~/.gemini/settings.json', mcpKey: 'mcpServers',
+    limitHint: '',
   },
   copilot: {
     label: 'Microsoft Copilot', appName: 'Copilot', url: 'https://copilot.microsoft.com', bridge: 'none',
@@ -110,20 +123,28 @@ export function cleanProfile(raw, base = {}) {
     .map((x) => String(x).trim().toLowerCase())
     .filter(Boolean);
   p.limitHint = String(p.limitHint || '').trim();
+  p.mcpConfigPath = String(p.mcpConfigPath || '').trim();
+  p.mcpKey = String(p.mcpKey || 'mcpServers').trim() || 'mcpServers';
+  if (p.mcpConfigPath && p.bridge === 'none') p.bridge = 'mcp';
   return p;
 }
 
-/** Gộp danh mục có sẵn với phần người dùng sửa/thêm (config.apps). */
+/** Gộp danh mục có sẵn với phần người dùng sửa/thêm (config.apps). Mọi AI đều bình đẳng, đều khai báo được cầu nối MCP. */
 export function mergeApps(custom = {}) {
   const out = {};
   for (const [id, b] of Object.entries(BUILTIN_APPS)) {
     const o = custom[id];
-    // Cầu nối của app có sẵn do NuaXospt quyết định, người dùng không đổi được.
-    out[id] = { ...b, ...(o || {}), id, builtin: true, edited: !!o, bridge: b.bridge, mcp: b.bridge !== 'none' };
+    const merged = { ...b, ...(o || {}), id, builtin: true, edited: !!o };
+    merged.bridge = ['mcp', 'cli', 'none'].includes(merged.bridge) ? merged.bridge : b.bridge;
+    merged.mcp = merged.bridge !== 'none' || !!merged.mcpConfigPath;
+    out[id] = merged;
   }
   for (const [id, c] of Object.entries(custom)) {
     if (BUILTIN_APPS[id]) continue;
-    out[id] = { ...BUILTIN_APPS.other, ...c, id, builtin: false, edited: true, bridge: 'none', mcp: false };
+    const merged = { ...BUILTIN_APPS.other, ...c, id, builtin: false, edited: true };
+    merged.bridge = ['mcp', 'cli', 'none'].includes(merged.bridge) ? merged.bridge : (merged.mcpConfigPath ? 'mcp' : 'none');
+    merged.mcp = merged.bridge !== 'none' || !!merged.mcpConfigPath;
+    out[id] = merged;
   }
   return out;
 }
