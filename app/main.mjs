@@ -1067,6 +1067,12 @@ const handlers = {
     jobs.logAction(`Sao lưu: ${r.results.filter((x) => x.ok).length}/${r.results.length} nơi thành công`);
     return r;
   },
+  syncBackupTarget: async (id) => {
+    const r = await backup.syncBackupTarget(id);
+    jobs.logAction('Đồng bộ nối tiếp lịch sử sao lưu Git thành công');
+    changed();
+    return r;
+  },
   history: ({ projectId, limit }) => backup.history({ projectId, limit }),
   projectAt: ({ projectId, commit }) => backup.projectAt(projectId, commit),
   restoreProjectAt: async ({ projectId, commit }) => {

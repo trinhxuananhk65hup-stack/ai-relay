@@ -192,4 +192,16 @@ test('sao lưu: kho git, đẩy lên repo (bare), gói vào thư mục; lịch s
   const res2 = await backup.restoreFrom({ type: 'folder', path: drive });
   assert.ok(res2.restored);
   assert.ok(store.getProject(p.id));
+
+  // Khi tạo lại kho mới trên máy trùng repo Git cũ: báo tiếng Việt dễ hiểu + syncBackupTarget nối tiếp lịch sử
+  fs.rmSync(path.join(process.env.AI_RELAY_HOME, '.git'), { recursive: true, force: true });
+  store.createProject({ name: 'Dự án mới tinh' });
+  const rDiv = await backup.backupNow({ reason: 'lệch lịch sử' });
+  const gitRes = rDiv.results.find((x) => x.id.startsWith('git-'));
+  assert.equal(gitRes.ok, false);
+  assert.equal(gitRes.diverged, true);
+  assert.match(gitRes.error, /Đồng bộ nối tiếp/);
+  const rSync = await backup.syncBackupTarget(gitRes.id);
+  assert.ok(rSync.results.every((x) => x.ok), JSON.stringify(rSync.results));
+  assert.ok(store.listProjects().some((x) => x.name === 'Dự án mới tinh'));
 });

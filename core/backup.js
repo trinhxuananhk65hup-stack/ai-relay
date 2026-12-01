@@ -33,9 +33,21 @@ function git(args, { cwd = relayHome(), timeout = 120_000 } = {}) {
   });
 }
 
+function friendlyGitError(raw, fallback) {
+  const s = String(raw || '').trim();
+  if (/non-fast-forward|fetch first|integrate the remote changes/i.test(s)) {
+    const err = new Error('Trên repo GitHub đang có sẵn lịch sử sao lưu cũ khác với máy này (Git chặn ghi đè để bảo vệ dữ liệu cũ). Bấm "Đồng bộ nối tiếp" để giữ nguyên lịch sử cũ và đẩy bản hiện tại lên, hoặc dùng mục "Khôi phục" bên dưới nếu muốn tải bản cũ về.');
+    err.diverged = true;
+    return err;
+  }
+  if (/Repository not found/i.test(s)) return new Error('Không tìm thấy repo này trên GitHub/GitLab (hãy kiểm tra lại đường dẫn hoặc tạo repo trước).');
+  if (/Authentication failed|Permission to .* denied|could not read Username/i.test(s)) return new Error('Chưa đăng nhập Git trên máy hoặc tài khoản Git chưa có quyền ghi vào repo này.');
+  return new Error(s.split('\n').filter((l) => !/^hint:/i.test(l.trim())).slice(-3).join(' ') || fallback);
+}
+
 async function mustGit(args, opts) {
   const r = await git(args, opts);
-  if (!r.ok) throw new Error(r.err.trim().split('\n').slice(-3).join(' ') || `git ${args[0]} lỗi`);
+  if (!r.ok) throw friendlyGitError(r.err, `git ${args[0]} lỗi`);
   return r.out;
 }
 
@@ -171,12 +183,36 @@ export async function backupNow({ message = null, reason = 'Bấm tay' } = {}) {
         results.push({ id: t.id, ok: true });
       }
     } catch (e) {
-      results.push({ id: t.id, ok: false, error: e.message });
+      results.push({ id: t.id, ok: false, error: e.message, diverged: !!e.diverged });
     }
   }
   const at = new Date().toISOString();
   saveBackupSettings({ lastBackupAt: at, lastResults: results });
   return { commit, results, at };
+}
+
+/**
+ * Nối tiếp lịch sử hiện tại lên trên lịch sử cũ đang có trên repo từ xa (không mất lịch sử cũ,
+ * giữ nguyên 100% dữ liệu đang có trên máy hiện tại và đẩy fast-forward sạch lên GitHub/GitLab).
+ */
+export async function syncBackupTarget(id) {
+  const t = backupSettings().targets.find((x) => x.id === id && x.type === 'git');
+  if (!t) throw new Error('Không tìm thấy repo sao lưu');
+  await commitAll('Trước khi đồng bộ nối tiếp lịch sử sao lưu');
+  if (!(await git(['rev-parse', '--verify', 'HEAD'])).ok) {
+    await mustGit(['commit', '--allow-empty', '-q', '-m', 'Khởi tạo kho sao lưu']);
+  }
+  const branch = t.branch || 'main';
+  await mustGit(['fetch', '-q', t.remote, branch], { timeout: 180_000 });
+  const anc = await git(['merge-base', '--is-ancestor', 'FETCH_HEAD', 'HEAD']);
+  if (!anc.ok) {
+    const tree = (await mustGit(['rev-parse', 'HEAD^{tree}'])).trim();
+    const head = (await mustGit(['rev-parse', 'HEAD'])).trim();
+    const remoteHead = (await mustGit(['rev-parse', 'FETCH_HEAD'])).trim();
+    const merged = (await mustGit(['commit-tree', tree, '-p', head, '-p', remoteHead, '-m', 'Đồng bộ nối tiếp lịch sử sao lưu từ xa'])).trim();
+    await mustGit(['reset', '--soft', merged]);
+  }
+  return backupNow({ reason: 'Đồng bộ nối tiếp' });
 }
 
 // ---------- lịch sử ----------

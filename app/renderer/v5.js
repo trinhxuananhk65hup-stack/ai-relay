@@ -244,10 +244,23 @@ async function backupPage(el) {
       } }, 'Sao lưu ngay')),
     h('p', { class: 'muted small-text', text: `Lần sao lưu gần nhất: ${b.lastBackupAt ? `${ago(b.lastBackupAt)} (${new Date(b.lastBackupAt).toLocaleString('vi-VN')})` : 'chưa có'}. Sao lưu gồm toàn bộ dự án, công việc, bàn giao, nhật ký và Kho Rule & Skill. KHÔNG bao giờ gồm API key.` }),
     h('section', { class: 'panel' }, h('h3', { text: 'Nơi lưu trữ' }),
-      b.targets.length ? h('ul', { class: 'plain' }, b.targets.map((t) => h('li', { class: 'bridge-row' },
-        h('div', {}, h('b', { text: t.type === 'git' ? `GitHub/Git: ${t.label}` : `Thư mục: ${t.label}` }), h('div', { class: 'muted small-text path', text: t.remote || t.path }),
-          res[t.id] ? h('div', { class: res[t.id].ok ? 'small-text ok-text' : 'small-text state-reason', text: res[t.id].ok ? '✓ Lần gần nhất thành công' : `✗ ${res[t.id].error}` }) : null),
-        h('button', { class: 'small', onclick: () => confirm('Bỏ nơi lưu trữ này? (Dữ liệu đã sao lưu ở đó vẫn giữ nguyên)') && safe(() => R.removeBackupTarget(t.id)).then(reload) }, 'Bỏ')))) : h('p', { class: 'muted small-text', text: 'Chưa chọn nơi lưu trữ ngoài máy. Mốc lịch sử vẫn được ghi trên máy này.' }),
+      b.targets.length ? h('ul', { class: 'plain' }, b.targets.map((t) => {
+        const r = res[t.id];
+        const looksDiverged = r && !r.ok && (r.diverged || /non-fast-forward|integrate the remote changes|lịch sử sao lưu cũ/i.test(r.error || ''));
+        return h('li', { class: 'bridge-row' },
+          h('div', {}, h('b', { text: t.type === 'git' ? `GitHub/Git: ${t.label}` : `Thư mục: ${t.label}` }), h('div', { class: 'muted small-text path', text: t.remote || t.path }),
+            r ? h('div', { class: r.ok ? 'small-text ok-text' : 'small-text state-reason', text: r.ok ? '✓ Lần gần nhất thành công' : `✗ ${r.error}` }) : null),
+          h('div', { class: 'row' },
+            looksDiverged && t.type === 'git' ? h('button', {
+              class: 'small primary',
+              onclick: async () => {
+                if (!confirm('Nối tiếp dữ liệu hiện tại của máy này lên repo GitHub?\n(Toàn bộ lịch sử cũ trên GitHub vẫn được giữ nguyên trong lịch sử mốc, không bị xoá.)')) return;
+                const ok = await safe(() => R.syncBackupTarget(t.id), '✓ Đã đồng bộ nối tiếp và sao lưu lên GitHub');
+                if (ok) reload();
+              },
+            }, 'Đồng bộ nối tiếp') : null,
+            h('button', { class: 'small', onclick: () => confirm('Bỏ nơi lưu trữ này? (Dữ liệu đã sao lưu ở đó vẫn giữ nguyên)') && safe(() => R.removeBackupTarget(t.id)).then(reload) }, 'Bỏ')));
+      })) : h('p', { class: 'muted small-text', text: 'Chưa chọn nơi lưu trữ ngoài máy. Mốc lịch sử vẫn được ghi trên máy này.' }),
       h('label', {}, 'Thêm repo GitHub/GitLab'), h('div', { class: 'inline' }, remote, h('button', { onclick: () => remote.value.trim() && safe(() => R.addBackupTarget({ type: 'git', remote: remote.value.trim() }), 'Đã thêm').then(reload) }, 'Thêm')),
       h('label', {}, 'Thêm thư mục đồng bộ (iCloud, Google Drive, Dropbox, ổ ngoài…)'),
       h('div', { class: 'row' },
