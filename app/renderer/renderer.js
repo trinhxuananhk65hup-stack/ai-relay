@@ -180,25 +180,39 @@ function renderSidebar() {
   );
 }
 
-// ---------- Trang chủ: lưới dự án ----------
-let homeFilter = { category: 'all' };
+// ---------- Trang chủ: lưới dự án + tìm kiếm nhanh ----------
+let homeFilter = { category: 'all', q: '' };
 function homeView() {
   if (!S.projects.length) {
     return h('div', { class: 'empty' },
-      h('h2', { text: 'Bắt đầu' }),
+      h('h2', { text: 'Chào mừng đến với NuaXospt™' }),
       h('ol', {},
-        h('li', {}, 'Bấm ', h('b', { text: '+ Dự án' }), ', đặt tên, mục tiêu và chọn thư mục dự án trên máy.'),
-        h('li', {}, 'Thêm công việc để theo dõi tiến độ. AI có cầu nối cũng tự tick việc xong.'),
-        h('li', {}, 'Vào ', h('b', { text: 'Kho AI' }), ' thêm các tài khoản AI bạn dùng, rồi cài cầu nối trong Cài đặt.')));
+        h('li', {}, 'Bấm ', h('b', { text: '+ Dự án' }), ' để tạo mới, hoặc bấm ', h('b', { text: '📥 Nhập từ AI' }), ' nếu bạn đang làm dở trên một app AI khác.'),
+        h('li', {}, 'Vào ', h('b', { text: '🤖 Kho AI' }), ' thêm các tài khoản AI & API key bạn đang dùng và cài cầu nối 1 chạm.'),
+        h('li', {}, 'Khi cần đổi sang AI khác làm tiếp, chọn ', h('b', { text: 'Chuyển sang AI…' }), ' ngay trong trang Dự án.')));
   }
   const chips = (key, opts) => h('div', { class: 'chips' }, [['all', 'Tất cả'], ...opts].map(([v, t]) =>
     h('button', { class: 'small' + (homeFilter[key] === v ? ' active' : ''), onclick: () => { homeFilter[key] = v; render(true); } }, t)));
+  const q = homeFilter.q.trim().toLowerCase();
+  const searchInp = S.projects.length > 3 ? h('input', {
+    type: 'search',
+    class: 'api-search',
+    value: homeFilter.q,
+    placeholder: 'Tìm nhanh dự án…',
+    oninput: (e) => {
+      homeFilter.q = e.target.value;
+      render(true);
+      const box = $('#view .api-search');
+      if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+    },
+  }) : null;
   const list = S.projects
-    .filter((p) => homeFilter.category === 'all' || p.category === homeFilter.category)
+    .filter((p) => (homeFilter.category === 'all' || p.category === homeFilter.category) && (!q || `${p.name} ${p.goal || ''}`.toLowerCase().includes(q)))
     .sort((a, b) => STATUS_ORDER.indexOf(stateOf(a)) - STATUS_ORDER.indexOf(stateOf(b)) || byRecent(a, b));
   return h('div', { class: 'home' },
-    h('div', { class: 'filters' },
-      chips('category', Object.entries(S.categories || {}))),
+    h('div', { class: 'filters', style: 'justify-content:space-between;align-items:center' },
+      chips('category', Object.entries(S.categories || {})),
+      searchInp),
     h('div', { class: 'grid' }, list.length ? list.map(projectTile) : h('p', { class: 'muted', text: 'Không có dự án nào khớp bộ lọc.' })));
 }
 
@@ -297,7 +311,7 @@ function aiView() {
 const TABS = [
   ['overview', '📋 Tổng quan'],
   ['tasks', '✓ Công việc'],
-  ['files', '📁 Thư mục & tài nguyên'],
+  ['files', '📁 Thư mục dự án'],
   ['links', '🔗 Nối & Rule'],
   ['history', '🕘 Lịch sử & Nhật ký'],
 ];
@@ -343,7 +357,7 @@ function projectPage(el, p) {
     body));
   if (tab === 'overview') overviewTab(body, p);
   else if (tab === 'tasks') tasksTab(body, p);
-  else if (tab === 'files') filesAndAssetsTab(body, p);
+  else if (tab === 'files') filesTab(body, p);
   else if (tab === 'links') linksAndRulesTab(body, p);
   else historyAndDocsTab(body, p);
 }
@@ -600,7 +614,7 @@ function accountDialog(a = null) {
   const foot = [];
   if (a) {
     foot.push(h('button', { onclick: async () => {
-      if (!confirm(`Xoá tài khoản "${a.name}"? Các dự án của tài khoản này sẽ về cột "Chưa gán".`)) return;
+      if (!confirm(`Xoá tài khoản "${a.name}"? Các dự án đang gắn với tài khoản này sẽ chuyển sang trạng thái chưa gán AI.`)) return;
       await safe(() => R.removeAccount(a.id), 'Đã xoá tài khoản');
       closeModal();
     } }, 'Xoá'));
@@ -744,7 +758,7 @@ function projectDialog(p = null) {
 
 const METHOD_TEXT = {
   cli: (r) => (r.ok ? `✓ ${r.tool === 'codex' ? 'Codex' : 'Claude Code'} đã tự ghi bàn giao.` : `Chưa tự ghi được: ${r.error || ''}. Đã lưu bản tóm tắt từ lịch sử trên máy thay thế.`),
-  desktop: () => 'Đã gửi lời nhắn vào Claude. Đang chờ Claude ghi bàn giao qua cầu nối…',
+  desktop: () => 'Đã gửi lời nhắn vào app AI. Đang chờ AI ghi bàn giao qua cầu nối…',
   'desktop-reply': () => 'Đã gửi lời nhắn (đã kiểm tra nằm đúng ô chat). Khi AI trả lời xong, sao chép câu trả lời và dán vào ô bên dưới.',
   'need-permission': () => 'Cần cấp quyền Trợ năng cho NuaXospt để tự gửi lời nhắn (chỉ một lần).',
   manual: (r) => (r.error ? `Chưa gửi: ${r.error}` : 'Không tự gửi được.') + ' Lời nhắn đã được sao chép, có thể dán (Cmd+V) và gửi.',
@@ -783,11 +797,12 @@ async function handoffNow(p) {
     return;
   }
   if (r.method === 'desktop') {
+    const appLabel = owner ? kindLabel(owner.kind) : 'App AI';
     fill(extra, promptBox);
     const ok = await waitForHandoff(p.id, r.since);
     status.textContent = ok
-      ? '✓ Claude đã ghi bàn giao.'
-      : 'Chưa thấy Claude ghi bàn giao sau 2 phút. Có thể Claude chưa mở đúng cuộc trò chuyện của dự án. Hãy mở đúng cuộc trò chuyện, dán (Cmd+V) và gửi.';
+      ? `✓ ${appLabel} đã ghi bàn giao.`
+      : `Chưa thấy ${appLabel} ghi bàn giao sau 2 phút. Hãy mở đúng cuộc trò chuyện của dự án trong ${appLabel}, dán (Cmd+V) và gửi.`;
     refresh();
     return;
   }
@@ -1015,14 +1030,15 @@ function renderMove(id) {
       : `Mở ${to ? kindLabel(to.kind) : 'ứng dụng AI'} và đăng nhập "${to ? to.name : ''}" nếu cần.` }),
     to?.app ? h('button', { class: 'small', onclick: () => R.openAiApp(to.id) }, `Mở ${to.app}`) : null);
 
+  const toLabel = to ? (to.app || kindLabel(to.kind)) : 'app AI';
   const s3 = h('div', { class: 'step' }, h('h3', { text: 'Hoàn tất và làm tiếp' }),
     h('p', { text: hasBridge(to)
       ? (canPasteTo(to) && S.settings.autoPaste && S.settings.accessibility
         ? (S.settings.resumeMode === 'newchat'
-          ? 'Sau khi đã đăng nhập tài khoản mới, bấm Hoàn tất: NuaXospt tự mở chat mới (Cmd+N) và gửi lời nhắn "làm tiếp". Lưu ý: nếu Claude đang mở một Project, chat mới sẽ nằm trong Project đó.'
-          : 'Bấm Hoàn tất. Sau đó trong Claude, mở đúng chỗ muốn làm tiếp (chat mới ngoài mọi Project, hoặc đúng Project), rồi bấm "Gửi vào Claude" trong NuaXospt.')
+          ? `Sau khi đăng nhập tài khoản mới, bấm Hoàn tất: NuaXospt tự mở chat mới trong ${toLabel} và gửi lời nhắn làm tiếp.`
+          : `Bấm Hoàn tất. Sau đó trong ${toLabel}, mở sẵn cuộc trò chuyện muốn làm tiếp rồi bấm "Gửi vào ${toLabel}" trong NuaXospt.`)
         : 'Bấm Hoàn tất: lời nhắn tiếp tục được sao chép. Dán vào cuộc trò chuyện mới, AI sẽ tự đọc bộ nhớ dự án.')
-      : 'Bấm Hoàn tất: toàn bộ ngữ cảnh được sao chép và thư mục file được mở. Dán vào cuộc trò chuyện mới và kéo các file vào.' }));
+      : 'Bấm Hoàn tất: toàn bộ ngữ cảnh được sao chép và thư mục file được mở. Dán vào cuộc trò chuyện mới.' }));
 
   openModal(`Chuyển "${p.name}" sang ${to ? to.name : '?'}`, h('div', { class: 'steps' }, s1, s2, s3), [
     h('button', { onclick: async () => {
@@ -1046,14 +1062,12 @@ setInterval(() => {
 function settingsDialog() {
   const st = S.settings;
   const time = h('input', { type: 'time', value: st.dailyTime });
-  const thr = h('input', { type: 'number', min: '50', max: '100', value: String(st.usageThreshold) });
   const keep = h('input', { type: 'number', min: '1', max: '90', value: String(st.keepSnapshots) });
   const login = h('input', { type: 'checkbox', checked: st.openAtLogin });
   const autoPaste = h('input', { type: 'checkbox', checked: st.autoPaste });
-  const autoCli = h('input', { type: 'checkbox', checked: st.autoCliHandoff });
   const resumeMode = h('select', {},
-    h('option', { value: 'ask', text: 'Để tôi mở đúng chỗ trong Claude rồi bấm Gửi (khuyên dùng)' }),
-    h('option', { value: 'newchat', text: 'Tự mở chat mới bằng Cmd+N (có thể rơi vào Project Claude đang mở)' }));
+    h('option', { value: 'ask', text: 'Để tôi tự mở đúng chỗ trên app AI rồi bấm Gửi (khuyên dùng)' }),
+    h('option', { value: 'newchat', text: 'Tự bấm phím mở chat mới rồi gửi ngay' }));
   resumeMode.value = st.resumeMode || 'ask';
   const bridges = Object.keys(S.integrations).map((k) => {
     const s = S.integrations[k];
@@ -1068,48 +1082,57 @@ function settingsDialog() {
         }
       } }, s.installed ? 'Cài lại' : 'Cài cầu nối'));
   });
-  openModal('Cài đặt', [
-    h('h3', { text: 'Cầu nối MCP cho mọi AI' }),
-    h('p', { class: 'muted small-text', text: 'Bất kỳ app AI nào hỗ trợ giao thức MCP đều có thể kết nối bình đẳng với NuaXospt để tự đọc/ghi dự án. Bạn có thể cài 1 chạm cho các app dưới đây, thêm đường dẫn file JSON cho bất kỳ AI mới nào, hoặc sao chép cấu hình MCP chuẩn để dán trực tiếp vào app AI.' }),
+  const allAppsList = Object.values(S.kinds).filter((k) => k.id !== 'other');
+  openModal('⚙︎ Cài đặt', [
+    h('h3', { text: '1. Cầu nối MCP (bình đẳng cho mọi AI)' }),
+    h('p', { class: 'muted small-text', text: 'Giúp app AI tự đọc/ghi dự án trong NuaXospt. Cài 1 chạm bên dưới, khai báo file JSON cho AI mới, hoặc sao chép đoạn cấu hình MCP chuẩn:' }),
     bridges,
     h('div', { class: 'row', style: 'margin-top:8px' },
       h('button', { class: 'small', onclick: () => appDialog(null, { defaultBridge: 'mcp', returnToSettings: true }) }, '+ Thêm cầu nối cho AI khác'),
       h('button', { class: 'small', onclick: () => mcpSnippetDialog() }, '📋 Sao chép cấu hình MCP chuẩn (JSON)')),
-    h('h3', { text: 'Ứng dụng AI' }),
-    h('p', { class: 'muted small-text', text: 'Danh sách app AI không giới hạn: cấu hình cách mở app, cầu nối MCP hoặc phím tắt dán tự động.' }),
-    h('div', { class: 'links apps-list' }, Object.values(S.kinds).filter((k) => k.id !== 'other').map((k) => h('div', { class: 'bridge-row' },
-      h('div', {}, h('b', { text: k.label }), k.edited ? h('span', { class: 'badge', text: k.builtin ? 'đã sửa' : 'tự thêm' }) : null,
-        h('div', { class: 'muted small-text', text: [k.appName ? `App: ${k.appName}` : k.url ? `Web: ${k.url}` : 'Chưa có app/web', k.bridge === 'none' ? 'tự dán' : 'có cầu nối MCP', k.newChatKey ? `chat mới: ${k.newChatKey}` : ''].filter(Boolean).join(' · ') })),
-      h('button', { class: 'small', onclick: () => appDialog(k.id, { returnToSettings: true }) }, 'Sửa')))),
-    h('button', { class: 'small', onclick: () => appDialog(null, { returnToSettings: true }) }, '+ Thêm app AI'),
-    h('h3', { text: 'Bàn giao tự động' }),
-    h('label', {}, 'Giờ chụp lại hằng ngày ', h('span', { class: 'hint', text: '(không gọi AI, không tốn token; app cần đang chạy)' })), time,
-    h('label', {}, 'Tự lưu liên tục khi đã dùng từ (%) ', h('span', { class: 'hint', text: '(Codex: đọc % trên máy; Claude Code: khi báo sắp hết lượt)' })), thr,
-    h('label', {}, 'Số bản chụp giữ lại cho mỗi dự án'), keep,
-    h('label', { class: 'inline' }, login, ' Mở NuaXospt cùng máy'),
-    h('h3', { text: 'Tự động gửi lời nhắn' }),
-    h('label', { class: 'inline check' }, autoPaste, ' Tự dán và gửi lời nhắn vào Claude Desktop / ChatGPT'),
+
+    h('details', { style: 'margin-top:12px' },
+      h('summary', {}, h('b', { text: `2. Danh mục ứng dụng AI & phím tắt (${allAppsList.length} công cụ)` })),
+      h('p', { class: 'muted small-text', text: 'Cấu hình cách mở app/web, đường dẫn MCP hoặc phím tắt dán tự động cho từng công cụ AI:' }),
+      h('div', { class: 'links apps-list' }, allAppsList.map((k) => h('div', { class: 'bridge-row' },
+        h('div', {}, h('b', { text: k.label }), k.edited ? h('span', { class: 'badge', text: k.builtin ? 'đã sửa' : 'tự thêm' }) : null,
+          h('div', { class: 'muted small-text', text: [k.appName ? `App: ${k.appName}` : k.url ? `Web: ${k.url}` : 'Chưa có app/web', k.bridge === 'none' ? 'tự dán' : 'có cầu nối MCP', k.newChatKey ? `chat mới: ${k.newChatKey}` : ''].filter(Boolean).join(' · ') })),
+        h('button', { class: 'small', onclick: () => appDialog(k.id, { returnToSettings: true }) }, 'Sửa')))),
+      h('button', { class: 'small', style: 'margin-top:6px', onclick: () => appDialog(null, { returnToSettings: true }) }, '+ Thêm app AI')),
+
+    h('h3', { text: '3. Tự động gửi & Bàn giao' }),
+    h('label', { class: 'inline check' }, autoPaste, ' Tự mở app AI, dán và gửi lời nhắn tự động'),
     h('p', { class: 'muted small-text' }, `Quyền Trợ năng: ${st.accessibility ? '✓ đã cấp' : 'chưa cấp'}. `,
-      h('button', { class: 'link', onclick: () => { closeModal(); go({ name: 'perms' }); } }, 'Quản lý ở trang 🔐 Quyền'),
-      ' · ',
-      h('button', { class: 'link', onclick: () => safe(() => R.testPaste()).then((r) => r && toast(r.ok ? 'Đã thử dán vào Claude (không gửi)' : `Chưa được: ${r.error || ''}`, !r.ok)) }, 'Thử dán vào Claude')),
-    h('label', {}, 'Sau khi chuyển, chat làm tiếp mở ở đâu'), resumeMode,
-    h('p', { class: 'muted small-text', text: 'Trong Claude Desktop, Cmd+N mở chat mới bên trong Project Claude đang mở. Chọn cách đầu để không bao giờ rơi nhầm Project.' }),
-    h('label', { class: 'inline check' }, autoCli, ' Tự nhờ Claude Code / Codex ghi bàn giao khi tới ngưỡng (không cần mở cửa sổ)'),
-    h('p', { class: 'muted small-text' }, `Lần chụp gần nhất: ${st.lastDailyRun || 'chưa có'} · Dữ liệu nằm tại ${S.home}`),
-    h('h3', { text: 'Dùng chung giữa các dự án' }),
-    h('p', { class: 'muted small-text', text: 'Ghi chú chung (thông tin kênh, thương hiệu, phong cách…) được đưa vào ngữ cảnh của mọi dự án. Muốn một dự án đọc thông tin của dự án khác, mở dự án đó, bấm Sửa và chọn ở mục "Liên kết với dự án".' }),
-    h('button', { class: 'small', onclick: () => R.openShared() }, 'Sửa ghi chú chung'),
+      h('button', { class: 'link', onclick: () => { closeModal(); go({ name: 'perms' }); } }, 'Quản lý ở trang 🔐 Quyền')),
+    h('label', {}, 'Khi chuyển sang app AI mới, gửi lời nhắn vào đâu?'), resumeMode,
+
+    h('h3', { text: '4. Chụp dự phòng hằng ngày & Ghi chú chung' }),
+    h('div', { class: 'two-col' },
+      h('div', {}, h('label', {}, 'Giờ tự chụp hằng ngày (0 token)'), time),
+      h('div', {}, h('label', {}, 'Số bản chụp giữ lại'), keep)),
+    h('label', { class: 'inline check', style: 'margin-top:6px' }, login, ' Khởi động NuaXospt cùng macOS'),
+    h('div', { class: 'row', style: 'margin-top:8px' },
+      h('button', { class: 'small', onclick: () => R.openShared() }, '📝 Sửa ghi chú chung cho mọi dự án'),
+      h('button', { class: 'small', onclick: () => R.openHome() }, '📂 Mở thư mục dữ liệu NuaXospt')),
+    h('p', { class: 'muted small-text' }, `Lần chụp gần nhất: ${st.lastDailyRun || 'chưa có'} · Thư mục dữ liệu: ${S.home}`),
+
     h('h3', { text: 'Thương hiệu & Bản quyền' }),
     h('p', { class: 'muted small-text', text: 'NuaXospt™ — Thương hiệu và bản quyền phần mềm thuộc về Trịnh Xuân Anh · ĐT: 0838801992 · Email: trinhxuananhk65hup@gmail.com' }),
   ], [
-    h('button', { onclick: () => R.openHome() }, 'Mở thư mục dữ liệu'),
     h('button', { onclick: () => safe(() => R.runDailyNow(), 'Đã chụp lại tất cả dự án').then(refresh) }, 'Chụp ngay'),
-    h('button', { title: 'Dựng tóm tắt từ lịch sử Claude Code/Codex cho mọi dự án ngay bây giờ', onclick: () => safe(() => R.autoSaveNow(), 'Đã lưu').then(refresh) }, 'Lưu ngay'),
+    h('button', { onclick: closeModal }, 'Huỷ'),
     h('button', { class: 'primary', onclick: async () => {
-      const r = await safe(() => R.updateSettings({ dailyTime: time.value, usageThreshold: Number(thr.value), keepSnapshots: Number(keep.value), openAtLogin: login.checked, autoPaste: autoPaste.checked, autoCliHandoff: autoCli.checked, resumeMode: resumeMode.value }), 'Đã lưu cài đặt');
+      const r = await safe(() => R.updateSettings({
+        dailyTime: time.value,
+        usageThreshold: st.usageThreshold,
+        keepSnapshots: Number(keep.value),
+        openAtLogin: login.checked,
+        autoPaste: autoPaste.checked,
+        autoCliHandoff: st.autoCliHandoff,
+        resumeMode: resumeMode.value,
+      }), 'Đã lưu cài đặt');
       if (r) closeModal();
-    } }, 'Lưu'),
+    } }, 'Lưu cài đặt'),
   ]);
 }
 
@@ -1121,9 +1144,3 @@ refresh();
 setInterval(() => {
   if (!modal.open) refresh();
 }, 30000);
-
-// Đang có Điều phối viên/việc con chạy: làm mới nhanh hơn để thấy trả lời.
-setInterval(() => {
-  const r = S?.running || {};
-  if ((r.chats || r.jobs || S?.projects?.some((p) => p.openJobs)) && !modal.open) refresh();
-}, 3000);

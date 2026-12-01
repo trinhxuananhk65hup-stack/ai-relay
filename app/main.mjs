@@ -184,8 +184,15 @@ function openAiApp(target) {
   web();
 }
 
+function readStatePreview(projectId, maxChars = 4000) {
+  try {
+    return fs.readFileSync(store.projectPaths(projectId).state, 'utf8').slice(0, maxChars);
+  } catch {
+    return '';
+  }
+}
+
 function projectView(p) {
-  const docs = store.readProjectDocs(p.id);
   let t = { total: 0, done: 0, percent: 0, milestones: [] };
   try {
     t = tasks.listTasks(p.id);
@@ -193,12 +200,9 @@ function projectView(p) {
   return {
     ...p,
     files: store.listProjectFiles(p.id).length,
-    statePreview: docs.state.slice(0, 4000),
+    statePreview: readStatePreview(p.id),
     digestNewer: handoff.isDigestNewer(p.id),
     tasks: { total: t.total, done: t.done, percent: t.percent },
-    openJobs: jobs.listJobs(p.id, { status: ['queued', 'approval', 'running', 'waiting_result'] }).length,
-    chatBusy: chatBusy.has(p.id) || [...threadBusy].some((k) => k.startsWith(`${p.id}/`)),
-    threadsRunning: [...threadBusy].filter((k) => k.startsWith(`${p.id}/`)).length,
     workdirSync: folderSync.workdirSyncStatus(p.id),
   };
 }
@@ -213,18 +217,36 @@ function folderPath(id, folder, rel = '') {
   return full;
 }
 
+// Bộ đệm ngắn hạn cho các tác vụ đọc ổ đĩa nặng để giao diện phản hồi tức thì (< 5ms).
+let usageCache = { at: 0, thr: null, val: null };
+let integCache = { at: 0, val: null };
+const invalidateIntegCache = () => { integCache.at = 0; };
+
+function cachedUsage(threshold) {
+  const nowMs = Date.now();
+  if (usageCache.val && usageCache.thr === threshold && nowMs - usageCache.at < 60_000) return usageCache.val;
+  try {
+    usageCache = { at: nowMs, thr: threshold, val: usageStatus(threshold) };
+  } catch (e) {
+    usageCache = { at: nowMs, thr: threshold, val: { error: e.message } };
+  }
+  return usageCache.val;
+}
+
+function cachedIntegrations(apps) {
+  const nowMs = Date.now();
+  if (integCache.val && nowMs - integCache.at < 15_000) return integCache.val;
+  integCache = { at: nowMs, val: integ.integrationStatus(apps) };
+  return integCache.val;
+}
+
 function fullState() {
   const cfg = store.loadConfig();
-  let usage = null;
-  try {
-    usage = usageStatus(cfg.usageThreshold);
-  } catch (e) {
-    usage = { error: e.message };
-  }
+  const apps = store.listApps();
   return {
     home: relayHome(),
     accounts: cfg.accounts.map((a) => ({ ...a, app: automation.appNameFor(a) || (a.kind === 'codex' ? 'Codex' : null) })),
-    kinds: store.listApps(),
+    kinds: apps,
     projects: store.listProjects().map(projectView),
     states: store.ACTIVITY_STATES,
     categories: store.PROJECT_CATEGORIES,
@@ -239,9 +261,9 @@ function fullState() {
       resumeMode: cfg.resumeMode || 'ask',
       accessibility: accessibilityOk(false),
     },
-    usage,
+    usage: cachedUsage(cfg.usageThreshold),
     autoSave,
-    integrations: integ.integrationStatus(store.listApps()),
+    integrations: cachedIntegrations(apps),
     mcpSnippet: integ.mcpSnippet(mcpLaunch()),
     apiKeys: apiKeysMod.listApiKeys(),
     apiKeyMeta: {
@@ -256,9 +278,7 @@ function fullState() {
       const b = backup.backupSettings();
       return { targets: b.targets.length, lastBackupAt: b.lastBackupAt, failed: b.lastResults.some((x) => !x.ok) };
     })(),
-    routing: router.routingSettings(),
-    autopilot: { ...autopilot.autopilotSettings(), accepted: autopilotAccepted, pendingThreads: pendingThreads.length },
-    running: { processes: runner.runningCount(), chats: chatBusy.size + threadBusy.size, jobs: jobBusy.size },
+    autopilot: { ...autopilot.autopilotSettings(), accepted: autopilotAccepted },
   };
 }
 
@@ -733,8 +753,16 @@ const handlers = {
     return { project: projectView(p), to, ...r };
   },
   cancelMove: (id) => projectView(store.cancelMove(id)),
-  saveApp: ({ id, data }) => store.saveApp(id || null, data),
-  resetApp: (id) => store.resetApp(id),
+  saveApp: ({ id, data }) => {
+    const r = store.saveApp(id || null, data);
+    invalidateIntegCache();
+    return r;
+  },
+  resetApp: (id) => {
+    const r = store.resetApp(id);
+    invalidateIntegCache();
+    return r;
+  },
   sendResume: (id) => sendResume(id),
   pressSend: async ({ accountId, projectId }) => {
     const r = await automation.pressSend(store.getAccount(accountId));
@@ -746,7 +774,11 @@ const handlers = {
   openDoc: ({ id, doc }) => shell.openPath(store.projectPaths(id)[doc]),
   openHome: () => shell.openPath(relayHome()),
   openAiApp: (kind) => openAiApp(kind),
-  installBridge: (kind) => integ.install(kind, mcpLaunch(), store.listApps()),
+  installBridge: (kind) => {
+    const r = integ.install(kind, mcpLaunch(), store.listApps());
+    invalidateIntegCache();
+    return r;
+  },
   setAccountTokenState: ({ id, state }) => {
     const acc = store.setAccountTokenState(id, state);
     changed();
@@ -1260,9 +1292,9 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     setTimeout(tick, 3000);
     setInterval(tick, 120_000);
-    setInterval(() => pumpJobs().catch((e) => console.error('Chạy việc lỗi:', e)), 3000);
-    setInterval(() => autopilotTick().catch(() => {}), 3500);
-    watchDownloads();
+    setInterval(() => {
+      if (autopilot.autopilotSettings().enabled) autopilotTick().catch(() => {});
+    }, 3500);
     app.on('activate', () => {
       if (!winAlive()) createWindow();
       else showWindow();
