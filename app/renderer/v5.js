@@ -1046,89 +1046,128 @@ function historyAndDocsTab(body, p) {
   else docsTab(inner, p);
 }
 
-// ---------- 📥 Nhập dữ liệu từ chat AI / phiên trên máy / thư mục ----------
+// ---------- 📥 Nhập dự án siêu gọn (không thuật ngữ kỹ thuật) ----------
 async function importDialog(defaultTargetProjectId = null) {
-  let mode = 'mcp'; // 'mcp' | 'paste' | 'local' | 'folder'
-  const targetSel = h('select', {},
-    h('option', { value: '' }, '➕ Tạo dự án mới'),
-    S.projects.map((p) => h('option', { value: p.id, selected: p.id === defaultTargetProjectId }, `Nhập vào dự án đang có: ${p.name}`)));
-  const newName = h('input', { type: 'text', placeholder: 'Tên dự án mới (để trống = AI tự đặt theo nội dung chat)' });
-  const contentBox = h('div', { class: 'tab-body' });
-  const tabsBar = h('div', { class: 'tabs' });
-  const MODES = [
-    ['mcp', '🔌 Từ chat đang mở (MCP)'],
-    ['paste', '📋 Dán từ ChatGPT / Gemini'],
-    ['local', '💻 Phiên trên máy (0 token)'],
-    ['folder', '📁 Từ thư mục có sẵn (0 token)'],
-  ];
+  // Ưu tiên liệt kê các loại AI mà người dùng đang có tài khoản, sau đó tới các AI phổ biến.
+  const usedKinds = [...new Set((S.accounts || []).map((a) => a.kind).filter((k) => S.kinds[k]))];
+  const fallbackKinds = ['antigravity', 'claude-desktop', 'chatgpt', 'gemini'].filter((k) => S.kinds[k] && !usedKinds.includes(k));
+  const appChoices = [...usedKinds, ...fallbackKinds];
+  let picked = appChoices[0] || 'paste'; // id app AI, hoặc 'folder'
 
-  const renderTab = async () => {
-    fill(tabsBar, MODES.map(([k, label]) => h('button', { class: 'small' + (mode === k ? ' active' : ''), onclick: () => { mode = k; renderTab(); } }, label)));
+  const targetSel = h('select', {},
+    h('option', { value: '' }, '➕ Tạo thành dự án mới'),
+    S.projects.map((p) => h('option', { value: p.id, selected: p.id === defaultTargetProjectId }, `Cập nhật vào dự án: ${p.name}`)));
+  const newName = h('input', { type: 'text', placeholder: 'Để trống = tự đặt tên theo nội dung' });
+  const nameWrap = h('div', {}, h('label', {}, 'Tên dự án mới (không bắt buộc)'), newName);
+
+  const pickerBar = h('div', { class: 'chips', style: 'margin:8px 0 10px' });
+  const contentBox = h('div', { class: 'tab-body' });
+
+  const hasWorkingBridge = (kind) => {
+    const ap = S.kinds[kind];
+    if (!ap || ap.bridge === 'none') return false;
+    const st = S.integrations?.[kind];
+    return st ? !!st.installed : ap.bridge === 'mcp';
+  };
+
+  const renderBody = async () => {
+    nameWrap.classList.toggle('hidden', !!targetSel.value);
+    fill(pickerBar,
+      ...appChoices.map((k) => h('button', {
+        class: 'small' + (picked === k ? ' active' : ''),
+        onclick: () => { picked = k; renderBody(); },
+      }, `🤖 ${S.kinds[k]?.label || k}`)),
+      h('button', {
+        class: 'small' + (picked === 'folder' ? ' active' : ''),
+        onclick: () => { picked = 'folder'; renderBody(); },
+      }, '📁 Từ thư mục trên máy'));
+
     const targetProjectId = targetSel.value || null;
-    if (mode === 'mcp') {
-      const prompt = await safe(() => R.importChatPrompt({ mode: 'mcp', targetProjectId, newName: newName.value.trim() }));
-      const mcpApps = Object.values(S.kinds).filter((k) => k.bridge === 'mcp' && k.appName);
-      fill(contentBox,
-        h('p', { class: 'muted small-text', text: 'Dùng cho Claude Desktop, Antigravity, Cursor (đã cài cầu nối MCP). Mở đúng cuộc trò chuyện đang làm, rồi bấm nút Gửi bên dưới (hoặc dán tay Cmd+V): AI sẽ tự gọi import_session lưu toàn bộ vào NuaXospt.' }),
-        copyBox(prompt || ''),
-        h('div', { class: 'row' }, mcpApps.map((ap) => h('button', { class: 'small primary', onclick: async () => {
-          const r = await safe(() => R.sendImportPromptToApp({ appId: ap.id, text: prompt }));
-          if (r?.ok) toast(`Đã gửi lệnh nhập vào ${ap.label}. Đợi vài giây dự án sẽ hiện trong NuaXospt.`);
-          else if (r) toast(r.error || `Chưa gửi được vào ${ap.label}, lời nhắn đã sao chép sẵn để bạn dán tay.`, true);
-        } }, `Gửi vào ${ap.label}`))));
-    } else if (mode === 'paste') {
-      const prompt = await safe(() => R.importChatPrompt({ mode: 'paste', targetProjectId, newName: newName.value.trim() }));
-      const pasted = h('textarea', { placeholder: 'Dán câu trả lời Markdown của ChatGPT / Gemini / AI bất kỳ vào đây…' });
-      pasted.style.minHeight = '140px';
-      const workdir = h('input', { type: 'text', placeholder: 'Thư mục làm việc trên máy (không bắt buộc)' });
-      fill(contentBox,
-        h('p', { class: 'muted small-text', text: 'Bước 1: Sao chép lời nhắn dưới đây, dán vào chat AI đang làm để AI xuất bản tóm tắt chuẩn.' }),
-        copyBox(prompt || ''),
-        h('label', {}, 'Bước 2: Dán câu trả lời của AI vào đây'), pasted,
-        h('label', {}, 'Thư mục làm việc (tuỳ chọn)'),
-        h('div', { class: 'inline' }, workdir, h('button', { onclick: async () => { const d = await safe(() => R.pickFolder()); if (d) workdir.value = d; } }, 'Chọn…')),
-        h('button', { class: 'primary', style: 'margin-top:8px', onclick: async () => {
-          const p = await safe(() => R.importFromMarkdown({ text: pasted.value, targetProject: targetSel.value || null, name: newName.value.trim(), workdir: workdir.value.trim() || null }), 'Đã nhập dự án vào NuaXospt');
-          if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
-        } }, 'Nhập vào NuaXospt'));
-    } else if (mode === 'local') {
-      fill(contentBox, h('p', { class: 'muted small-text', text: 'Đang quét phiên Claude Code / Codex trên máy…' }));
-      const sessions = await safe(() => R.discoverLocalSessions());
-      if (!sessions?.length) {
-        fill(contentBox, h('p', { class: 'muted small-text', text: 'Không tìm thấy phiên Claude Code hoặc Codex nào trên máy.' }));
-      } else {
-        fill(contentBox,
-          h('p', { class: 'muted small-text', text: 'Nhập trực tiếp từ lịch sử lưu trên máy (không gọi AI, 0 token):' }),
-          h('ul', { class: 'plain' }, sessions.map((s) => h('li', { class: 'bridge-row' },
-            h('div', {}, h('b', { text: `${s.tool} · ${s.cwd ? s.cwd.split('/').pop() : s.sessionId.slice(0, 8)}` }),
-              h('div', { class: 'muted small-text', text: `${ago(s.mtime)} · ${s.preview}` })),
-            h('button', { class: 'small primary', onclick: async () => {
-              const p = await safe(() => R.importLocalSession({ file: s.file, tool: s.tool, targetProject: targetSel.value || null, name: newName.value.trim() }), 'Đã nhập phiên vào NuaXospt');
-              if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
-            } }, 'Nhập')))));
-      }
-    } else {
+
+    if (picked === 'folder') {
       const cat = h('select', {}, Object.entries(S.categories || {}).map(([k, v]) => h('option', { value: k, selected: k === 'code' }, v)));
       fill(contentBox,
-        h('p', { class: 'muted small-text', text: 'Chọn một thư mục dự án đã làm dở trên máy: NuaXospt tự đọc README, nhánh git và commit gần nhất để tạo dự án ngay (0 token).' }),
-        h('label', {}, 'Loại dự án'), cat,
-        h('button', { class: 'primary', style: 'margin-top:10px', onclick: async () => {
-          const p = await safe(() => R.importFromFolder({ name: newName.value.trim(), category: cat.value }), 'Đã nhập dự án từ thư mục');
-          if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
-        } }, '📁 Chọn thư mục trên máy…'));
+        h('div', { class: 'panel' },
+          h('p', { class: 'small-text', text: 'Chọn thư mục dự án có sẵn trên máy: NuaXospt tự đọc tên thư mục, README và Git để tạo hồ sơ dự án ngay.' }),
+          h('label', {}, 'Loại dự án'), cat,
+          h('button', { class: 'primary', style: 'margin-top:10px', onclick: async () => {
+            const p = await safe(() => R.importFromFolder({ name: newName.value.trim(), category: cat.value }), 'Đã tạo dự án từ thư mục');
+            if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
+          } }, '📁 Chọn thư mục…')));
+      return;
+    }
+
+    const ap = S.kinds[picked];
+    if (hasWorkingBridge(picked)) {
+      const prompt = await safe(() => R.importChatPrompt({ mode: 'mcp', targetProjectId, newName: newName.value.trim() }));
+      fill(contentBox,
+        h('div', { class: 'panel' },
+          h('p', { class: 'small-text' },
+            `Mở sẵn cuộc trò chuyện đang làm dở trong `, h('b', { text: ap.label }),
+            `, rồi bấm nút dưới đây — ${ap.label} sẽ tự gom mục tiêu, tiến độ và công việc lưu thẳng vào NuaXospt:`),
+          h('div', { class: 'row', style: 'margin:10px 0' },
+            h('button', { class: 'primary', onclick: async () => {
+              const r = await safe(() => R.sendImportPromptToApp({ appId: ap.id, text: prompt }));
+              if (r?.ok) {
+                toast(`Đã gửi yêu cầu sang ${ap.label}. Đợi vài giây dự án sẽ tự hiện trong NuaXospt!`);
+                closeModal();
+              } else if (r) {
+                toast(r.error || `Đã sao chép lời nhắn — bạn bấm Cmd+V vào ${ap.label} nhé.`, true);
+              }
+            } }, `🚀 Hút dự án từ ${ap.label}`),
+            h('button', { class: 'small', onclick: () => R.copy(prompt || '').then(() => toast('Đã sao chép câu lệnh để bạn tự dán Cmd+V')) }, '📋 Sao chép để tự dán')),
+          h('details', { class: 'small-text muted' },
+            h('summary', { text: 'Xem nội dung câu lệnh gửi cho AI' }),
+            copyBox(prompt || ''))));
+    } else {
+      const prompt = await safe(() => R.importChatPrompt({ mode: 'paste', targetProjectId, newName: newName.value.trim() }));
+      const pasted = h('textarea', { placeholder: `Dán câu trả lời tóm tắt (hoặc copy thẳng vài tin nhắn cuối) từ ${ap?.label || 'AI'} vào đây…` });
+      pasted.style.minHeight = '120px';
+      const workdir = h('input', { type: 'text', placeholder: 'Chọn thư mục dự án trên máy nếu có (không bắt buộc)' });
+      fill(contentBox,
+        h('div', { class: 'panel' },
+          h('p', { class: 'small-text' },
+            h('b', { text: 'Bước 1 (tuỳ chọn): ' }),
+            `Nhờ ${ap?.label || 'AI'} tóm tắt gọn dự án đang chat dở `,
+            h('button', { class: 'small', onclick: async () => {
+              if (ap?.appName || ap?.url) {
+                const r = await safe(() => R.sendImportPromptToApp({ appId: ap.id, text: prompt }));
+                if (r?.ok) toast(`Đã gửi câu hỏi tóm tắt vào ${ap.label}. Copy câu trả lời dán vào Bước 2 nhé!`);
+                else toast('Đã sao chép câu hỏi — bạn dán Cmd+V vào chat AI nhé.');
+              } else {
+                await R.copy(prompt || '');
+                toast('Đã sao chép câu hỏi tóm tắt');
+              }
+            } }, `💬 Gửi câu hỏi tóm tắt sang ${ap?.label || 'AI'}`)),
+          h('label', { style: 'margin-top:8px' }, 'Bước 2: Dán nội dung vào đây'),
+          pasted,
+          h('div', { class: 'inline', style: 'margin-top:8px' },
+            workdir,
+            h('button', { class: 'small', onclick: async () => { const d = await safe(() => R.pickFolder()); if (d) workdir.value = d; } }, '📁 Gắn thư mục…')),
+          h('div', { class: 'row', style: 'margin-top:10px' },
+            h('button', { class: 'primary', onclick: async () => {
+              const p = await safe(() => R.importFromMarkdown({
+                text: pasted.value,
+                targetProject: targetSel.value || null,
+                name: newName.value.trim(),
+                workdir: workdir.value.trim() || null,
+              }), 'Đã lưu dự án vào NuaXospt');
+              if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
+            } }, '✓ Lưu vào NuaXospt'))));
     }
   };
 
-  targetSel.addEventListener('change', renderTab);
-  newName.addEventListener('change', renderTab);
-  openModal('📥 Nhập dự án từ chat AI / máy', [
+  targetSel.addEventListener('change', renderBody);
+  newName.addEventListener('change', renderBody);
+  openModal('📥 Đưa dự án đang làm trên AI về NuaXospt', [
     h('div', { class: 'two-col' },
-      h('div', {}, h('label', {}, 'Đích đến'), targetSel),
-      h('div', {}, h('label', {}, 'Tên dự án mới (nếu tạo mới)'), newName)),
-    h('div', { style: 'margin-top:10px' }, tabsBar),
+      h('div', {}, h('label', {}, 'Lưu vào đâu?'), targetSel),
+      nameWrap),
+    h('label', { style: 'margin-top:10px' }, 'Bạn đang làm dở ở đâu?'),
+    pickerBar,
     contentBox,
   ], [h('button', { onclick: closeModal }, 'Đóng')]);
-  renderTab();
+  renderBody();
 }
 
 // ---------- 📋 Nhân bản (sao chép) dự án thành dự án khác ----------
