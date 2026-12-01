@@ -636,13 +636,28 @@ function testAutomation() {
     });
   });
 }
+function checkDiskAccess(home) {
+  const dl = path.join(home, 'Downloads');
+  try {
+    if (fs.existsSync(dl)) {
+      fs.readdirSync(dl);
+      return true;
+    }
+  } catch { /* chưa cấp quyền thư mục Tải về */ }
+  for (const probe of [
+    path.join(home, 'Library', 'Safari'),
+    path.join(home, 'Library', 'Application Support', 'com.apple.TCC', 'TCC.db'),
+  ]) {
+    try {
+      fs.accessSync(probe, fs.constants.R_OK);
+      return true;
+    } catch { /* bỏ qua */ }
+  }
+  return false;
+}
 async function permissionStatus({ force = false } = {}) {
   const home = os.homedir();
-  let fullDisk = false;
-  try {
-    fs.accessSync(path.join(home, 'Library', 'Application Support', 'com.apple.TCC', 'TCC.db'), fs.constants.R_OK);
-    fullDisk = true;
-  } catch { /* chưa cấp */ }
+  const fullDisk = checkDiskAccess(home);
   let screen = 'unknown';
   try {
     screen = systemPreferences.getMediaAccessStatus('screen');
@@ -911,6 +926,10 @@ const handlers = {
         changed();
         return true;
       }
+    }
+    if (kind === 'fullDisk' && checkDiskAccess(os.homedir())) {
+      changed();
+      return true;
     }
     return shell.openExternal(PERM_URLS[kind] || PERM_URLS.accessibility);
   },
