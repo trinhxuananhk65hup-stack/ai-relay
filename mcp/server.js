@@ -6,13 +6,23 @@ import { z } from 'zod';
 import { pathToFileURL } from 'node:url';
 import * as store from '../core/store.js';
 import { projectContextForAgent } from '../core/handoff.js';
+import fs from 'node:fs';
+import * as tasks from '../core/tasks.js';
+import * as jobs from '../core/jobs.js';
+import * as toolsMod from '../core/tools.js';
+import * as backup from '../core/backup.js';
+import { findCli } from '../core/automation.js';
+
+toolsMod.setCliFinder(findCli);
 
 const INSTRUCTIONS = `NuaXospt lưu bộ nhớ dự án trên máy người dùng để nhiều tài khoản/ứng dụng AI làm tiếp cùng một dự án.
 - Khi người dùng nói "tiếp tục dự án X" hoặc nhắc tới một dự án: gọi get_project_context, tóm tắt hiện trạng, chờ xác nhận rồi mới làm.
 - KHÔNG ghi liên tục trong lúc làm (để tiết kiệm lượt dùng), TRỪ KHI ngữ cảnh dự án báo tài khoản đã tới khoảng 95% gói: khi đó gọi write_handoff ngắn gọn sau mỗi bước lớn. Chỉ gọi write_handoff khi: người dùng yêu cầu bàn giao/chuyển tài khoản, hoặc bạn thấy cảnh báo sắp hết lượt dùng/sắp chạm giới hạn phiên.
 - Bản bàn giao phải đủ để AI khác làm tiếp mà không cần đọc lại cuộc trò chuyện: ghi cụ thể tên file, thông số, việc đang dở, và những cách đã thử thất bại.
 - Cần thông tin từ dự án khác: get_project_context với id dự án đó, hoặc search_projects. Dự án đã liên kết tự hiện phần tóm tắt.
-- Nội dung quan trọng chưa nằm trong file nào (kịch bản, prompt, code) thì lưu bằng save_file trước khi bàn giao.`;
+- Nội dung quan trọng chưa nằm trong file nào (kịch bản, prompt, code) thì lưu bằng save_file trước khi bàn giao.
+- NuaXospt là trung tâm điều phối: cần năng lực bạn không có (tạo ảnh, video, giọng nói…) hoặc người dùng chỉ định công cụ khác thì dùng delegate (xem list_tools), rồi get_job để lấy kết quả. Lời nhắn có ghi job_id thì khi xong gọi submit_result. Sắp hết token thì gọi report_limit.
+- Cập nhật tiến độ bằng get_tasks / add_task / update_task (ngắn gọn, không gọi liên tục).`;
 
 const ok = (text) => ({ content: [{ type: 'text', text }] });
 // Nhắc lại quy tắc gần hết gói trong mọi câu trả lời liên quan tới dự án đó.
@@ -182,6 +192,122 @@ export function createServer() {
     wrap(async ({ text }) => {
       store.appendSharedNote(text);
       return ok('Đã ghi vào ghi chú chung.');
+    }),
+  );
+
+  // ---------- Điều phối: công việc, việc con, công cụ, lịch sử ----------
+  server.registerTool(
+    'get_tasks',
+    { description: 'Xem danh sách công việc (checklist theo mốc) và tiến độ của dự án.', inputSchema: { project: z.string() } },
+    wrap(async ({ project }) => {
+      const p = store.requireProject(project);
+      const d = tasks.listTasks(p.id);
+      if (!d.total) return ok('Chưa có công việc nào. Dùng add_task để thêm.');
+      return ok([`Tiến độ ${d.done}/${d.total} (${d.percent}%)`, ...d.milestones.map((ms) => [`## ${ms.title} (${ms.done}/${ms.total})`, ...ms.tasks.map((t) => `- [${t.done ? 'x' : ' '}] #${t.n} ${t.text}`)].join('\n'))].join('\n'));
+    }),
+  );
+
+  server.registerTool(
+    'add_task',
+    { description: 'Thêm một công việc vào dự án (có thể chỉ định mốc).', inputSchema: { project: z.string(), text: z.string(), milestone: z.string().optional() } },
+    wrap(async ({ project, text, milestone }) => {
+      const p = store.requireProject(project);
+      const d = tasks.addTask(p.id, text, { milestone }, 'AI');
+      return ok(`Đã thêm. Tiến độ ${d.done}/${d.total}.`);
+    }),
+  );
+
+  server.registerTool(
+    'update_task',
+    { description: 'Đánh dấu xong / mở lại một công việc theo số #n.', inputSchema: { project: z.string(), n: z.number(), done: z.boolean().optional() } },
+    wrap(async ({ project, n, done = true }) => {
+      const p = store.requireProject(project);
+      const d = tasks.setTaskDone(p.id, n, done, 'AI');
+      return ok(`Đã cập nhật việc #${n}. Tiến độ ${d.done}/${d.total} (${d.percent}%).`);
+    }),
+  );
+
+  server.registerTool(
+    'list_tools',
+    { description: 'Liệt kê các công cụ AI NuaXospt có thể giao việc (năng lực, cách chạy, còn token hay không).', inputSchema: {} },
+    wrap(async () => {
+      const list = toolsMod.listTools().filter((t) => t.available);
+      return ok(list.map((t) => `- ${t.id}: ${t.label} · ${t.capabilities.join(', ')} · ${Object.entries(t.modes).filter(([, v]) => v).map(([k]) => k).join('/')} · ${toolsMod.TOOL_STATES[t.status.state]}`).join('\n') || 'Chưa có công cụ nào dùng được.');
+    }),
+  );
+
+  server.registerTool(
+    'delegate',
+    {
+      description:
+        'Giao một việc con cho công cụ AI khác (ví dụ tạo ảnh bằng ChatGPT, tạo video, viết nội dung). NuaXospt chọn công cụ theo năng lực (hoặc theo tool chỉ định), chạy ngay nếu là CLI/API, hoặc chờ người dùng duyệt nếu phải mở app. Kết quả (file) lưu vào thư mục tài nguyên của dự án; xem bằng get_job.',
+      inputSchema: {
+        project: z.string(),
+        prompt: z.string().describe('Mô tả việc thật chi tiết (với ảnh: bố cục, màu, chữ, kích thước…)'),
+        capability: z.enum(['code', 'write', 'image', 'video', 'voice', 'research']).optional(),
+        tool: z.string().optional().describe('Id công cụ muốn dùng (xem list_tools), ví dụ "chatgpt"'),
+        title: z.string().optional(),
+      },
+    },
+    wrap(async ({ project, prompt, capability, tool, title }) => {
+      const p = store.requireProject(project);
+      const j = jobs.createJob(p.id, { title, prompt, capability: capability || null, toolId: tool || null, requestedBy: 'Điều phối viên' });
+      if (j.status === 'failed') return ok(`Không giao được: ${j.error}`);
+      return ok(`Đã giao việc ${j.id} cho ${j.toolLabel} (${j.mode}). Trạng thái: ${jobs.JOB_STATES[j.status]}.${j.status === 'approval' ? ' Việc này cần người dùng duyệt trong NuaXospt.' : ''} Gọi get_job("${j.id}") để xem kết quả; NuaXospt cũng sẽ tự báo khi xong.`);
+    }),
+  );
+
+  server.registerTool(
+    'list_jobs',
+    { description: 'Liệt kê các việc con của dự án và trạng thái.', inputSchema: { project: z.string() } },
+    wrap(async ({ project }) => {
+      const p = store.requireProject(project);
+      return ok(jobs.jobsSummary(p.id, { max: 30 }) || 'Chưa có việc con nào.');
+    }),
+  );
+
+  server.registerTool(
+    'get_job',
+    { description: 'Xem chi tiết một việc con (trạng thái, kết quả chữ, đường dẫn file kết quả).', inputSchema: { job_id: z.string().describe('Dạng <id dự án>#<số>') } },
+    wrap(async ({ job_id }) => {
+      const j = jobs.getJob(job_id);
+      return ok([`Việc ${j.id}: ${j.title}`, `Công cụ: ${j.toolLabel} (${j.mode}) · Trạng thái: ${jobs.JOB_STATES[j.status]}`, j.result?.files?.length ? `File: ${j.result.files.join(', ')}` : '', j.result?.text ? `Kết quả:\n${j.result.text}` : '', j.error ? `Lỗi/ghi chú: ${j.error}` : ''].filter(Boolean).join('\n'));
+    }),
+  );
+
+  server.registerTool(
+    'submit_result',
+    {
+      description: 'Nộp kết quả cho một việc con NuaXospt đã giao cho bạn (lời nhắn có ghi job_id). Kèm nội dung chữ và/hoặc đường dẫn file trên máy.',
+      inputSchema: { job_id: z.string(), text: z.string().optional(), files: z.array(z.string()).optional().describe('Đường dẫn đầy đủ các file kết quả trên máy'), agent: z.string().optional() },
+    },
+    wrap(async ({ job_id, text = '', files = [], agent = 'AI' }) => {
+      const missing = files.filter((f) => !fs.existsSync(f));
+      if (missing.length) return ok(`Không thấy file: ${missing.join(', ')}`);
+      const j = jobs.submitJobResult(job_id, { text, files: files.map((f) => ({ from: f })), by: agent });
+      return ok(`Đã nộp kết quả cho việc ${j.id}. File lưu tại: ${(j.result.files || []).join(', ') || '(không có file)'}`);
+    }),
+  );
+
+  server.registerTool(
+    'report_limit',
+    { description: 'Báo NuaXospt rằng công cụ/AI bạn đang chạy sắp hết hoặc đã hết token/lượt dùng, để NuaXospt gợi ý chuyển sang công cụ khác.', inputSchema: { tool: z.string().describe('Id công cụ, ví dụ "claude-desktop", "agy"'), exhausted: z.boolean().optional().describe('true = đã hết, false = sắp hết') } },
+    wrap(async ({ tool, exhausted = true }) => {
+      toolsMod.setToolStatus(tool, exhausted ? 'exhausted' : 'near', 'AI tự báo');
+      return ok(`Đã ghi nhận ${tool} ${exhausted ? 'hết' : 'sắp hết'} token. Hãy ghi bàn giao ngắn bằng write_handoff nếu đang làm dở.`);
+    }),
+  );
+
+  server.registerTool(
+    'query_history',
+    { description: 'Tra lịch sử dự án theo thời gian (các mốc sao lưu và nhật ký), có thể lọc theo từ khoá.', inputSchema: { project: z.string(), keyword: z.string().optional(), limit: z.number().optional() } },
+    wrap(async ({ project, keyword, limit = 40 }) => {
+      const p = store.requireProject(project);
+      const kw = keyword ? store.slugify(keyword) : null;
+      const log = store.readProjectDocs(p.id).log.split('\n').filter((l) => l.startsWith('- ['));
+      const hits = (kw ? log.filter((l) => store.slugify(l).includes(kw)) : log).slice(-limit);
+      const hist = (await backup.history({ projectId: p.id, limit: 15 })).map((h) => `- ${h.at} ${h.short} ${h.message}`);
+      return ok([`## Nhật ký${kw ? ` (lọc "${keyword}")` : ''}`, hits.join('\n') || '(không có)', '', '## Mốc sao lưu', hist.join('\n') || '(chưa sao lưu)'].join('\n'));
     }),
   );
 

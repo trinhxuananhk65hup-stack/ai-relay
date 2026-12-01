@@ -1,7 +1,7 @@
 {
   "name": "nuaxospt",
-  "version": "0.4.2",
-  "description": "Chuyển dự án giữa các tài khoản/ứng dụng AI (Claude, ChatGPT, Codex) mà không mất ngữ cảnh",
+  "version": "0.5.0",
+  "description": "Trung tâm điều phối dự án: chat một nơi, giao việc cho nhiều công cụ AI, sao lưu và khôi phục",
   "type": "module",
   "main": "app/main.mjs",
   "license": "MIT",
@@ -38,7 +38,12 @@
       "category": "public.app-category.productivity",
       "identity": "-",
       "extendInfo": {
-        "NSAppleEventsUsageDescription": "NuaXospt cần điều khiển Claude/ChatGPT để tự dán và gửi lời nhắn bàn giao."
+        "NSAppleEventsUsageDescription": "NuaXospt điều khiển các app AI (Claude, ChatGPT, Gemini…) để dán và gửi lời nhắn, giao việc cho từng công cụ.",
+        "NSDownloadsFolderUsageDescription": "NuaXospt theo dõi thư mục Tải về để tự nhận ảnh/video bạn vừa tải từ các app AI và gắn vào đúng việc.",
+        "NSDesktopFolderUsageDescription": "NuaXospt đọc thư mục dự án bạn gắn trên Desktop.",
+        "NSDocumentsFolderUsageDescription": "NuaXospt đọc thư mục dự án bạn gắn trong Documents.",
+        "NSRemovableVolumesUsageDescription": "NuaXospt đọc/ghi thư mục dự án và bản sao lưu trên ổ ngoài.",
+        "NSNetworkVolumesUsageDescription": "NuaXospt đọc/ghi thư mục dự án và bản sao lưu trên ổ mạng/NAS."
       },
       "target": [
         "dmg",

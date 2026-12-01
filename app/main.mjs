@@ -13,6 +13,16 @@ import { relayHome } from '../core/paths.js';
 import { autoSaveTick } from '../core/autosave.js';
 import * as tasks from '../core/tasks.js';
 import * as folders from '../core/folders.js';
+import * as toolsMod from '../core/tools.js';
+import * as secrets from '../core/secrets.js';
+import * as jobs from '../core/jobs.js';
+import * as orch from '../core/orchestrator.js';
+import * as runner from '../core/runner.js';
+import * as backup from '../core/backup.js';
+import { safeStorage, webContents } from 'electron';
+import os from 'node:os';
+
+toolsMod.setCliFinder(automation.findCli);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 app.setName('NuaXospt');
@@ -177,6 +187,8 @@ function projectView(p) {
     statePreview: docs.state.slice(0, 4000),
     digestNewer: handoff.isDigestNewer(p.id),
     tasks: { total: t.total, done: t.done, percent: t.percent },
+    openJobs: jobs.listJobs(p.id, { status: ['queued', 'approval', 'running', 'waiting_result'] }).length,
+    chatBusy: chatBusy.has(p.id),
   };
 }
 
@@ -222,7 +234,177 @@ function fullState() {
     appPath: app.getAppPath(),
     runningFromDmg: app.getAppPath().startsWith('/Volumes/'),
     isDev: !app.isPackaged,
+    backup: (() => {
+      const b = backup.backupSettings();
+      return { targets: b.targets.length, lastBackupAt: b.lastBackupAt, failed: b.lastResults.some((x) => !x.ok) };
+    })(),
+    running: { processes: runner.runningCount(), chats: chatBusy.size, jobs: jobBusy.size },
   };
+}
+
+// ---------- Điều phối (v0.5) ----------
+const changed = () => {
+  if (winAlive() && !win.webContents.isDestroyed()) win.webContents.send('relay:changed');
+};
+
+async function pasteToApp(appId, text) {
+  clipboard.writeText(text);
+  if (!accessibilityOk(true)) return { ok: false, error: 'Cần quyền Trợ năng để tự dán (Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng)' };
+  return automation.pasteIntoApp(appId, { newChat: true, expect: text });
+}
+
+const jobDeps = () => ({ findCli: automation.findCli, getSecret: secrets.getSecret, paste: pasteToApp, fetchImpl: globalThis.fetch });
+
+async function ensureBridge(toolId) {
+  const kind = { agy: 'antigravity', 'claude-code': 'claude-code', codex: 'codex' }[toolId];
+  if (!kind) return;
+  const st = integ.integrationStatus()[kind];
+  if (!st?.installed) integ.install(kind, mcpLaunch());
+}
+
+const chatBusy = new Set(); // dự án đang có lượt chat chạy
+const jobBusy = new Set(); // việc con đang chạy
+let stopped = false; // vừa bấm Dừng tất cả: không tự chạy tiếp cho tới khi có thao tác mới
+
+function chatDeps() {
+  return { findCli: automation.findCli, ensureBridge, tasks };
+}
+
+async function runChat(projectId, fn) {
+  if (chatBusy.has(projectId)) throw new Error('Điều phối viên đang trả lời tin nhắn trước, đợi một chút.');
+  chatBusy.add(projectId);
+  changed();
+  try {
+    return await fn();
+  } finally {
+    chatBusy.delete(projectId);
+    changed();
+  }
+}
+
+/** Gửi tin nhắn mà không chặn giao diện (trả lời về qua sự kiện "changed"). */
+function startChat(projectId, text) {
+  stopped = false;
+  runChat(projectId, () => orch.sendChat(projectId, text, chatDeps()))
+    .then((r) => {
+      if (!winAlive() || !win.isFocused()) notify(`chat-${projectId}-${Date.now()}`, store.getProject(projectId)?.name || 'NuaXospt', r.message?.text?.slice(0, 120) || 'Điều phối viên đã trả lời');
+    })
+    .catch((e) => console.error('Chat lỗi:', e));
+  return { started: true };
+}
+
+/** Chạy các việc con đang chờ; báo cho Điều phối viên khi việc nó giao đã có kết quả. */
+async function pumpJobs() {
+  if (stopped) return;
+  const open = jobs.allOpenJobs(store.listProjects);
+  for (const j of open.filter((x) => x.status === 'queued' && !jobBusy.has(x.id))) {
+    jobBusy.add(j.id);
+    orch.executeJob(j.id, jobDeps())
+      .then((r) => {
+        if (r.status === 'done') notify(`job-${j.id}`, `Xong việc #${j.n}`, `${r.toolLabel}: ${r.title}`);
+        if (r.status === 'approval') notify(`job-ex-${j.id}`, 'Công cụ hết token', r.error || '');
+      })
+      .catch((e) => jobs.failJob(j.id, e.message))
+      .finally(() => {
+        jobBusy.delete(j.id);
+        changed();
+      });
+  }
+  // Việc do Điều phối viên giao đã xong/lỗi mà chưa báo lại: gửi một lượt cập nhật để nó làm tiếp.
+  for (const p of store.listProjects()) {
+    if (chatBusy.has(p.id) || p.autoContinue === false) continue;
+    const finished = jobs.listJobs(p.id).filter((j) => j.requestedBy === 'Điều phối viên' && ['done', 'failed'].includes(j.status) && !j.orchestratorNotified);
+    if (!finished.length) continue;
+    for (const j of finished) jobs.updateJob(j.id, { orchestratorNotified: true });
+    runChat(p.id, () => orch.sendChat(p.id, orch.jobUpdateMessage(finished), chatDeps(), { system: true })).catch(() => {});
+  }
+}
+
+function stopAll() {
+  stopped = true;
+  const n = runner.stopAllProcesses();
+  let c = 0;
+  for (const j of jobs.allOpenJobs(store.listProjects)) {
+    if (['queued', 'running'].includes(j.status)) {
+      jobs.cancelJob(j.id, 'Bạn bấm Dừng tất cả');
+      c++;
+    }
+  }
+  jobs.logAction(`Dừng tất cả: ${n} tiến trình, ${c} việc con`);
+  changed();
+  return { processes: n, jobs: c };
+}
+
+// ---------- theo dõi Downloads: bắt file vừa tải về cho việc đang chờ kết quả ----------
+let dlWatcher = null;
+function watchDownloads() {
+  const dir = path.join(os.homedir(), 'Downloads');
+  if (dlWatcher || !fs.existsSync(dir)) return;
+  try {
+    dlWatcher = fs.watch(dir, (ev, name) => {
+      if (!name || !runner.isFinishedDownload(name)) return;
+      setTimeout(() => attachDownload(path.join(dir, name)), 1500);
+    });
+  } catch (e) {
+    console.error('Không theo dõi được Downloads:', e.message);
+  }
+}
+const attached = new Set();
+function attachDownload(file) {
+  if (attached.has(file)) return;
+  let st;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return;
+  }
+  if (!st.isFile() || st.size === 0) return;
+  const waiting = jobs.allOpenJobs(store.listProjects).filter((j) => j.status === 'waiting_result' && j.mode === 'paste' && j.pastedAt && Date.parse(j.pastedAt) <= st.mtimeMs + 1000);
+  if (!waiting.length) return;
+  const j = waiting.sort((a, b) => b.pastedAt.localeCompare(a.pastedAt))[0];
+  attached.add(file);
+  try {
+    jobs.submitJobResult(j.id, { files: [{ from: file }], by: `${j.toolLabel} (tải về)` });
+    notify(`dl-${file}`, `Đã nhận kết quả việc #${j.n}`, path.basename(file));
+    changed();
+  } catch (e) {
+    console.error('Gắn file tải về lỗi:', e.message);
+  }
+}
+
+// ---------- quyền hệ thống ----------
+const PERM_URLS = {
+  accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+  fullDisk: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
+  screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  automation: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Automation',
+};
+function permissionStatus() {
+  const home = os.homedir();
+  let fullDisk = false;
+  try {
+    fs.accessSync(path.join(home, 'Library', 'Application Support', 'com.apple.TCC', 'TCC.db'), fs.constants.R_OK);
+    fullDisk = true;
+  } catch { /* chưa cấp */ }
+  let screen = 'unknown';
+  try {
+    screen = systemPreferences.getMediaAccessStatus('screen');
+  } catch { /* bỏ qua */ }
+  return { accessibility: accessibilityOk(false), fullDisk, screen: screen === 'granted', automation: null, platform: process.platform };
+}
+function testAutomation() {
+  return new Promise((resolve) => {
+    execFile('osascript', ['-e', 'tell application "System Events" to get name of first process'], { timeout: 10000 }, (err) => resolve({ ok: !err, error: err ? String(err.message).slice(0, 300) : null }));
+  });
+}
+
+/** Chỉ cho xem/mở file nằm trong thư mục tài nguyên hoặc thư mục của dự án. */
+function allowedProjectFile(id, file) {
+  const p = store.requireProject(id);
+  const f = path.resolve(file);
+  const roots = [jobs.assetsDir(id), path.join(store.projectPaths(id).dir), ...p.folders.map((x) => x.path)].map((r) => path.resolve(r));
+  if (!roots.some((r) => f === r || f.startsWith(r + path.sep))) throw new Error('File không thuộc dự án');
+  return f;
 }
 
 const handlers = {
@@ -355,6 +537,128 @@ const handlers = {
   setPrimaryFolder: ({ id, folder }) => store.setPrimaryFolder(id, folder),
   openProjectFolder: ({ id, folder }) => shell.openPath(folderPath(id, folder)),
   revealFile: ({ id, folder, rel }) => shell.showItemInFolder(folderPath(id, folder, rel)),
+  replaceFolder: async ({ id, folder }) => {
+    const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openDirectory'] }) : dialog.showOpenDialog({ properties: ['openDirectory'] }));
+    if (r.canceled) return null;
+    return store.replaceProjectFolder(id, folder, r.filePaths[0]);
+  },
+  // ---------- kho công cụ ----------
+  listTools: () => toolsMod.listTools(),
+  toolMeta: () => ({ capabilities: toolsMod.CAPABILITIES, states: toolsMod.TOOL_STATES, providers: toolsMod.API_PROVIDERS, secretsOk: secrets.secretsAvailable() }),
+  saveTool: ({ id, data }) => toolsMod.saveTool(id || null, data),
+  removeTool: (id) => toolsMod.removeTool(id),
+  setToolEnabled: ({ id, mode, on }) => toolsMod.setToolEnabled(id, mode, on),
+  setToolStatus: ({ id, state }) => toolsMod.setToolStatus(id, state, 'Bạn đặt'),
+  setToolOrder: (ids) => toolsMod.setToolOrder(ids),
+  setApiKey: ({ provider, key }) => {
+    if (!toolsMod.API_PROVIDERS[provider]) throw new Error('Nhà cung cấp không hợp lệ');
+    secrets.setSecret(`api:${provider}`, key);
+    jobs.logAction(`${key ? 'Lưu' : 'Xoá'} API key ${provider} (mã hoá trong Keychain)`);
+    return { has: secrets.hasSecret(`api:${provider}`), masked: key ? secrets.maskSecret(key) : null };
+  },
+  // ---------- quyền & dừng ----------
+  permissions: () => permissionStatus(),
+  openPermission: (kind) => {
+    if (kind === 'accessibility') accessibilityOk(true);
+    return shell.openExternal(PERM_URLS[kind] || PERM_URLS.accessibility);
+  },
+  testAutomation: () => testAutomation(),
+  stopAll: () => stopAll(),
+  // ---------- việc con & tài nguyên ----------
+  listJobs: (id) => jobs.listJobs(id),
+  createJob: ({ id, prompt, capability, toolId, title }) => {
+    stopped = false;
+    const j = jobs.createJob(id, { prompt, capability: capability || null, toolId: toolId || null, title, requestedBy: 'Bạn', autoApprove: true });
+    setTimeout(pumpJobs, 200);
+    return j;
+  },
+  approveJob: ({ jobId, toolId }) => {
+    stopped = false;
+    const j = jobs.approveJob(jobId, { toolId });
+    setTimeout(pumpJobs, 200);
+    return j;
+  },
+  cancelJob: (jobId) => jobs.cancelJob(jobId),
+  retryJob: (jobId) => {
+    stopped = false;
+    const j = jobs.updateJob(jobId, { status: 'queued', error: null });
+    setTimeout(pumpJobs, 200);
+    return j;
+  },
+  submitJobText: ({ jobId, text }) => jobs.submitJobResult(jobId, { text, by: 'Bạn' }),
+  submitJobFiles: async ({ jobId, paths }) => {
+    let list = paths;
+    if (!list?.length) {
+      const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] }) : dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] }));
+      if (r.canceled) return null;
+      list = r.filePaths;
+    }
+    return jobs.submitJobResult(jobId, { files: list.map((f) => ({ from: f })), by: 'Bạn' });
+  },
+  copyJobPrompt: (jobId) => {
+    const j = jobs.getJob(jobId);
+    clipboard.writeText(j.pasteText || j.prompt);
+    return true;
+  },
+  listAssets: (id) => jobs.listAssets(id),
+  assetPreview: ({ id, file }) => {
+    const f = allowedProjectFile(id, file);
+    const ext = path.extname(f).slice(1).toLowerCase();
+    const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }[ext];
+    if (!mime || fs.statSync(f).size > 8 * 1024 * 1024) return null;
+    return `data:${mime};base64,${fs.readFileSync(f).toString('base64')}`;
+  },
+  revealPath: ({ id, file }) => shell.showItemInFolder(allowedProjectFile(id, file)),
+  openPath: ({ id, file }) => shell.openPath(allowedProjectFile(id, file)),
+  // ---------- chat với Điều phối viên ----------
+  readChat: (id) => ({ messages: orch.readChat(id), busy: chatBusy.has(id) }),
+  sendChat: ({ id, text }) => {
+    if (!String(text || '').trim()) throw new Error('Tin nhắn trống');
+    if (chatBusy.has(id)) throw new Error('Điều phối viên đang trả lời tin nhắn trước, đợi một chút.');
+    return startChat(id, String(text).trim());
+  },
+  setOrchestrator: ({ id, toolId, model }) => store.updateProject(id, { orchestrator: { toolId, model: model || '' } }),
+  setAutoContinue: ({ id, on }) => store.updateProject(id, { autoContinue: !!on }),
+  acceptSwitch: ({ id, toolId }) => {
+    stopped = false;
+    runChat(id, () => orch.acceptSwitch(id, chatDeps(), toolId)).catch((e) => console.error(e));
+    return { started: true };
+  },
+  dismissSwitch: (id) => store.updateProject(id, { switchSuggestion: null }),
+  // ---------- sao lưu & lịch sử ----------
+  backupSettings: () => ({ ...backup.backupSettings(), cloud: backup.suggestCloudFolders(os.homedir()), missing: backup.missingFolders(store.listProjects()) }),
+  addBackupTarget: async (t) => {
+    if (t.type === 'folder' && !t.path) {
+      const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }) : dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] }));
+      if (r.canceled) return null;
+      t = { ...t, path: path.join(r.filePaths[0], 'NuaXospt-sao-luu') };
+    }
+    return backup.addBackupTarget(t);
+  },
+  removeBackupTarget: (id) => backup.removeBackupTarget(id),
+  setBackupOptions: (o) => backup.setBackupOptions(o),
+  backupNow: async () => {
+    const r = await backup.backupNow({ reason: 'Bấm tay' });
+    jobs.logAction(`Sao lưu: ${r.results.filter((x) => x.ok).length}/${r.results.length} nơi thành công`);
+    return r;
+  },
+  history: ({ projectId, limit }) => backup.history({ projectId, limit }),
+  projectAt: ({ projectId, commit }) => backup.projectAt(projectId, commit),
+  restoreProjectAt: async ({ projectId, commit }) => {
+    await backup.commitAll('Trước khi khôi phục một mốc');
+    return backup.restoreProjectAt(projectId, commit);
+  },
+  restoreFrom: async (source) => {
+    let src = source;
+    if (src.type === 'folder' && !src.path) {
+      const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openDirectory'] }) : dialog.showOpenDialog({ properties: ['openDirectory'] }));
+      if (r.canceled) return null;
+      src = { type: 'folder', path: r.filePaths[0] };
+    }
+    const r = await backup.restoreFrom(src);
+    changed();
+    return r;
+  },
 };
 
 for (const [name, fn] of Object.entries(handlers)) {
@@ -410,7 +714,25 @@ function tick() {
   } catch (e) {
     console.error('Tự lưu lỗi:', e);
   }
+  autoBackup().catch((e) => console.error('Sao lưu tự động lỗi:', e.message));
   if (winAlive() && !win.webContents.isDestroyed()) win.webContents.send('relay:changed');
+}
+
+// Sao lưu tự động: luôn ghi mốc lịch sử trên máy; đẩy lên các nơi lưu trữ theo chu kỳ đã chọn.
+let backupRunning = false;
+async function autoBackup() {
+  if (backupRunning) return;
+  const b = backup.backupSettings();
+  if (!b.auto) return;
+  const due = !b.lastBackupAt || Date.now() - Date.parse(b.lastBackupAt) >= b.intervalMin * 60_000;
+  if (!due || !(await backup.isDirty())) return;
+  backupRunning = true;
+  try {
+    const r = await backup.backupNow({ reason: 'Tự động' });
+    if (r.results.some((x) => !x.ok)) notify(`backup-fail-${store.today()}`, 'Sao lưu chưa thành công', r.results.filter((x) => !x.ok).map((x) => x.error).join('; ').slice(0, 200));
+  } finally {
+    backupRunning = false;
+  }
 }
 
 function createWindow() {
@@ -451,9 +773,17 @@ if (!app.requestSingleInstanceLock()) {
       const img = nativeImage.createFromPath(rendererIcon);
       if (!img.isEmpty()) app.dock.setIcon(img);
     }
+    // API key mã hoá bằng Keychain macOS.
+    secrets.setSecretCrypto({
+      available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (t) => safeStorage.encryptString(t),
+      decrypt: (b) => safeStorage.decryptString(b),
+    });
     createWindow();
     setTimeout(tick, 3000);
     setInterval(tick, 120_000);
+    setInterval(() => pumpJobs().catch((e) => console.error('Chạy việc lỗi:', e)), 3000);
+    watchDownloads();
     app.on('activate', () => {
       if (!winAlive()) createWindow();
       else showWindow();

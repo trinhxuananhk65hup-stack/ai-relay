@@ -135,11 +135,14 @@ let focusTaskInput = false;
 // ---------- vẽ trang ----------
 function render(force = false) {
   renderBanners();
+  renderTopStatus();
   renderSidebar();
   if (!force && typingInView()) return;
   if (view.name === 'project' && !S.projects.some((p) => p.id === view.id)) view = { name: 'home' };
   const el = $('#view');
-  if (view.name === 'ai') fill(el, aiView());
+  if (view.name === 'ai') toolsPage(el);
+  else if (view.name === 'backup') backupPage(el);
+  else if (view.name === 'perms') permsPage(el);
   else if (view.name === 'project') projectPage(el, S.projects.find((p) => p.id === view.id));
   else fill(el, homeView());
 }
@@ -156,13 +159,15 @@ function renderSidebar() {
   const groups = STATUS_ORDER.map((s) => [s, S.projects.filter((p) => stateOf(p) === s).sort(byRecent)]).filter(([, ps]) => ps.length);
   fill(nav, 
     item('🏠 Tất cả dự án', view.name === 'home', () => go({ name: 'home' }), h('span', { class: 'count', text: String(S.projects.length) })),
-    item('🤖 Kho AI', view.name === 'ai', () => go({ name: 'ai' }), h('span', { class: 'count', text: String(S.accounts.length) })),
+    item('🧰 Kho công cụ', view.name === 'ai', () => go({ name: 'ai' })),
+    item('☁︎ Sao lưu', view.name === 'backup', () => go({ name: 'backup' }), S.backup?.failed ? h('span', { class: 'count warn-text', text: '!' }) : null),
+    item('🔐 Quyền', view.name === 'perms', () => go({ name: 'perms' })),
     ...groups.map(([s, ps]) => [
       h('div', { class: 'nav-group', text: label[s] }),
       ps.map((p) => item(
         h('span', { class: 'nav-name', title: p.state?.reason || '' }, s === 'idle' ? '' : `${STATUS_ICON[s]} `, p.name),
         view.name === 'project' && view.id === p.id,
-        () => go({ name: 'project', id: p.id, tab: view.id === p.id ? view.tab : 'overview' }),
+        () => go({ name: 'project', id: p.id, tab: view.id === p.id ? view.tab : 'chat' }),
         p.tasks?.total ? h('span', { class: 'count', text: `${p.tasks.percent}%` }) : null)),
     ]),
   );
@@ -192,7 +197,7 @@ function homeView() {
 
 function projectTile(p) {
   const owner = acc(p.ownerAccountId);
-  return h('article', { class: 'tile', onclick: () => go({ name: 'project', id: p.id, tab: 'overview' }) },
+  return h('article', { class: 'tile', onclick: () => go({ name: 'project', id: p.id, tab: 'chat' }) },
     h('div', { class: 'tile-head' },
       h('h3', { text: p.name }),
       stateChip(p)),
@@ -227,11 +232,11 @@ function aiView() {
 }
 
 // ---------- Trang một dự án ----------
-const TABS = [['overview', 'Tổng quan'], ['tasks', 'Công việc'], ['files', 'Thư mục & file'], ['docs', 'Nhật ký & bàn giao']];
+const TABS = [['chat', '💬 Chat'], ['overview', 'Tổng quan'], ['tasks', 'Công việc'], ['jobs', 'Việc con'], ['assets', 'Tài nguyên'], ['files', 'Thư mục & file'], ['history', 'Lịch sử'], ['docs', 'Nhật ký & bàn giao']];
 let folderCache = { id: null, at: 0, data: null };
 
 function projectPage(el, p) {
-  const tab = TABS.some(([k]) => k === view.tab) ? view.tab : 'overview';
+  const tab = TABS.some(([k]) => k === view.tab) ? view.tab : 'chat';
   const owner = acc(p.ownerAccountId);
   // Mở xem dự án vừa xong phiên: chuyển về "Không hoạt động" (như đã đọc).
   if (stateOf(p) === 'done') R.markSeen(p.id).catch(() => {});
@@ -263,9 +268,15 @@ function projectPage(el, p) {
           : h('button', { class: 'small primary', title: 'Gửi lời nhắn để AI tiếp tục dự án', onclick: () => copyResume(p) }, '▶ Làm tiếp'),
         h('button', { class: 'small', title: 'Nhờ AI đang dùng viết bàn giao', onclick: () => handoffNow(p) }, 'Bàn giao ngay'),
         moveSel)),
-    h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('button', { class: 'small' + (k === tab ? ' active' : ''), onclick: () => go({ ...view, tab: k }) }, label))),
+    h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('button', { class: 'small' + (k === tab ? ' active' : ''), onclick: () => go({ ...view, tab: k }) }, label,
+      k === 'jobs' && p.openJobs ? h('span', { class: 'tab-count', text: String(p.openJobs) }) : null,
+      k === 'chat' && p.chatBusy ? h('span', { class: 'tab-count', text: '…' }) : null))),
     body));
-  if (tab === 'overview') overviewTab(body, p);
+  if (tab === 'chat') chatTab(body, p);
+  else if (tab === 'jobs') jobsTab(body, p);
+  else if (tab === 'assets') assetsTab(body, p);
+  else if (tab === 'history') historyTab(body, p);
+  else if (tab === 'overview') overviewTab(body, p);
   else if (tab === 'tasks') tasksTab(body, p);
   else if (tab === 'files') filesTab(body, p);
   else docsTab(body, p);
@@ -795,7 +806,7 @@ function projectDialog(p = null) {
       if (!r) return;
       const ids = [...linkBox.querySelectorAll('input:checked')].map((i) => i.value);
       if (others.length) await safe(() => R.setLinks({ id: r.id, ids }));
-      if (!p) view = { name: 'project', id: r.id, tab: 'overview' };
+      if (!p) view = { name: 'project', id: r.id, tab: 'chat' };
       closeModal();
     } }, p ? 'Lưu' : 'Tạo dự án'),
   ]);
@@ -1207,3 +1218,9 @@ refresh();
 setInterval(() => {
   if (!modal.open) refresh();
 }, 30000);
+
+// Đang có Điều phối viên/việc con chạy: làm mới nhanh hơn để thấy trả lời.
+setInterval(() => {
+  const r = S?.running || {};
+  if ((r.chats || r.jobs || S?.projects?.some((p) => p.openJobs)) && !modal.open) refresh();
+}, 3000);

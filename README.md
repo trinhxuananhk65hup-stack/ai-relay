@@ -1,5 +1,27 @@
 # NuaXospt
 
+**Trung tâm điều phối dự án trên Mac.** Bạn chỉ chat với NuaXospt; Điều phối viên (một AI chạy nền, dùng gói AI bạn đã đăng nhập) đọc dự án, tự làm phần code/viết trong thư mục dự án, và giao việc con cho công cụ khác (ví dụ ChatGPT vẽ ảnh, Gemini tạo video…), rồi dùng kết quả để làm tiếp tới sản phẩm cuối cùng. Hết token thì NuaXospt gợi ý công cụ thay thế và chờ bạn xác nhận.
+
+## Có gì trong v0.5
+
+| Phần | Làm gì |
+|---|---|
+| **Dự án** | Nhiều thư mục trên máy (một thư mục chính), công việc theo mốc (`TASKS.md`) và % tiến độ, thống kê file/dung lượng/git, trạng thái tự động (🔵 Đang làm · 🟠 Chờ bạn · ✅ Đã xong · ⚪️ Không hoạt động) |
+| **💬 Chat** | Nói chuyện với Điều phối viên của từng dự án (chọn theo dự án: Antigravity CLI `agy`, Claude Code, Codex, Gemini CLI). Nhớ cuộc trò chuyện qua nhiều lượt |
+| **Việc con** | Giao việc cho công cụ khác: CLI/API chạy ngay; việc phải mở app (ChatGPT, Gemini, Claude Desktop…) chờ bạn duyệt, NuaXospt mở app, dán và gửi. Kết quả: AI có cầu nối tự nộp (`submit_result`), app khác thì bạn bấm Tải xuống (NuaXospt tự bắt file trong Downloads) hoặc kéo-thả vào thẻ việc |
+| **Tài nguyên** | Ảnh, video, tài liệu do các công cụ tạo, lưu ở `<thư mục chính>/nuaxospt-assets/`, có xem trước |
+| **🧰 Kho công cụ** | Năng lực từng công cụ, 3 cách kết nối (CLI chạy nền / API key / dán vào app — tự tick), trạng thái token, thứ tự ưu tiên, thêm công cụ mới (Midjourney, Kling, ElevenLabs…). API key mã hoá bằng Keychain macOS |
+| **☁︎ Sao lưu** | `~/NuaXospt` là kho git: đẩy lên GitHub/GitLab (repo riêng tư) và/hoặc gói vào iCloud/Google Drive/Dropbox/ổ ngoài; tab **Lịch sử** xem dự án ở mọi thời điểm, khôi phục thành bản mới; **khôi phục toàn bộ trên máy mới**. Không bao giờ sao lưu API key |
+| **🔐 Quyền** | Trang cấp quyền: Toàn bộ ổ đĩa, Trợ năng, Tự động hoá, Ghi màn hình. Lớp an toàn luôn bật + nút **⏹ Dừng tất cả** |
+
+Cầu nối MCP `nuaxospt` có thêm: `get_tasks`, `add_task`, `update_task`, `list_tools`, `delegate`, `list_jobs`, `get_job`, `submit_result`, `report_limit`, `query_history`.
+
+> Chạy thử: `./chay-thu.command` · Đóng gói vào /Applications: `./donggoi.command` · Kiểm thử: `npm test`
+
+---
+
+## Tính năng chuyển dự án giữa các tài khoản (từ v0.1)
+
 Chuyển một dự án đang làm từ tài khoản AI này sang tài khoản hoặc ứng dụng AI khác (Claude, ChatGPT, Codex…) để làm tiếp mà không mất ngữ cảnh. Không cần API key.
 
 Mỗi dự án có một **thư mục bộ nhớ trên máy bạn**. Khi bạn chuyển dự án, AI cũ viết bản bàn giao vào thư mục đó, và AI mới đọc lại để làm tiếp. AI không ghi liên tục trong lúc làm, nên công cụ gần như không tốn thêm lượt dùng.

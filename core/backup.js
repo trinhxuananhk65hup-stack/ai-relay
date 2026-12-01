@@ -123,7 +123,14 @@ export function suggestCloudFolders(home) {
   ];
   try {
     const cs = path.join(home, 'Library', 'CloudStorage');
-    for (const d of fs.readdirSync(cs)) c.push([d.replace(/-/g, ' '), path.join(cs, d)]);
+    for (const d of fs.readdirSync(cs, { withFileTypes: true })) {
+      if (!d.isDirectory() || d.name.startsWith('.') || /^iCloudDrive/i.test(d.name)) continue;
+      const m = d.name.match(/^([A-Za-z]+)-(.+)$/);
+      const brand = m ? m[1].replace(/([a-z])([A-Z])/g, '$1 $2') : d.name;
+      // Google Drive: thư mục "My Drive"/"Drive của tôi" bên trong mới đồng bộ được.
+      const inner = ['My Drive', 'Drive của tôi'].map((x) => path.join(cs, d.name, x)).find((x) => fs.existsSync(x));
+      c.push([m ? `${brand} (${m[2]})` : brand, inner || path.join(cs, d.name)]);
+    }
   } catch { /* không có */ }
   return c.filter(([, p]) => fs.existsSync(p)).map(([label, p]) => ({ label, path: path.join(p, 'NuaXospt-sao-luu') }));
 }

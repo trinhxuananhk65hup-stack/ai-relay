@@ -1,5 +1,5 @@
 // Cầu nối an toàn giữa giao diện và tiến trình chính.
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const names = [
   'state', 'addAccount', 'updateAccount', 'removeAccount', 'createProject', 'updateProject', 'removeProject', 'readDocs',
@@ -7,7 +7,13 @@ const names = [
   'completeMove', 'cancelMove', 'openFolder', 'openFiles', 'openDoc', 'openHome', 'openAiApp', 'installBridge',
   'updateSettings', 'runDailyNow', 'autoSaveNow', 'setLinks', 'openShared', 'setNearLimit', 'autoHandoff', 'accessibility', 'openAccessibility', 'testPaste', 'sendResume', 'pressSend', 'saveApp', 'resetApp',
   'markSeen', 'listTasks', 'addTask', 'setTaskDone', 'editTask', 'removeTask', 'addMilestone', 'folderReport', 'addFolder', 'removeFolder',
-  'setPrimaryFolder', 'openProjectFolder', 'revealFile',
+  'setPrimaryFolder', 'openProjectFolder', 'revealFile', 'replaceFolder',
+  'listTools', 'toolMeta', 'saveTool', 'removeTool', 'setToolEnabled', 'setToolStatus', 'setToolOrder', 'setApiKey',
+  'permissions', 'openPermission', 'testAutomation', 'stopAll',
+  'listJobs', 'createJob', 'approveJob', 'cancelJob', 'retryJob', 'submitJobText', 'submitJobFiles', 'copyJobPrompt',
+  'listAssets', 'assetPreview', 'revealPath', 'openPath',
+  'readChat', 'sendChat', 'setOrchestrator', 'setAutoContinue', 'acceptSwitch', 'dismissSwitch',
+  'backupSettings', 'addBackupTarget', 'removeBackupTarget', 'setBackupOptions', 'backupNow', 'history', 'projectAt', 'restoreProjectAt', 'restoreFrom',
 ];
 
 const api = {};
@@ -19,5 +25,13 @@ for (const n of names) {
   };
 }
 api.onChanged = (cb) => ipcRenderer.on('relay:changed', () => cb());
+// Đường dẫn thật của file kéo-thả vào cửa sổ (để nộp kết quả việc con).
+api.pathForFile = (file) => {
+  try {
+    return webUtils.getPathForFile(file);
+  } catch {
+    return null;
+  }
+};
 
 contextBridge.exposeInMainWorld('relay', api);
