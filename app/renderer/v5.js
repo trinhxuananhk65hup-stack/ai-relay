@@ -1188,12 +1188,34 @@ async function importDialog(defaultTargetProjectId = null) {
   const wsRoot = (await safe(() => R.defaultWorkspaceRoot())) || '~/NuaXospt/workspace';
   const allApps = Object.values(S.kinds).filter((k) => k.id !== 'other');
   const usedKinds = [...new Set((S.accounts || []).map((a) => a.kind).filter((k) => S.kinds[k] && k !== 'other'))];
-  const quickDefaults = ['claude-desktop', 'antigravity', 'chatgpt', 'gemini', 'cursor', 'deepseek', 'kimi', 'bolt'];
-  const quickKinds = [...usedKinds, ...quickDefaults.filter((k) => S.kinds[k] && !usedKinds.includes(k))].slice(0, 6);
+  const otherApps = allApps.filter((a) => !usedKinds.includes(a.id));
 
-  let picked = quickKinds[0] || allApps[0]?.id || 'chatgpt'; // id app AI, 'custom-once', hoặc 'folder'
+  let picked = usedKinds[0] || allApps[0]?.id || 'chatgpt'; // id app AI, 'custom-once', hoặc 'folder'
   let customSourceName = '';
   const selectedExternalPaths = new Set();
+
+  const hasWorkingBridge = (kind) => {
+    const ap = S.kinds[kind];
+    if (!ap || ap.bridge === 'none') return false;
+    const st = S.integrations?.[kind];
+    return st ? !!st.installed : ap.bridge === 'mcp';
+  };
+
+  const optionLabel = (k) => {
+    const ap = S.kinds[k];
+    if (!ap) return k;
+    return `🤖 ${ap.label}${hasWorkingBridge(k) ? ' — tự hút 1 chạm' : ''}`;
+  };
+
+  const sourceSel = h('select', {},
+    usedKinds.length ? h('optgroup', { label: 'Đang dùng trên máy của bạn' },
+      usedKinds.map((k) => h('option', { value: k, selected: picked === k }, optionLabel(k)))) : null,
+    otherApps.length ? h('optgroup', { label: 'Công cụ AI phổ biến khác' },
+      otherApps.map((a) => h('option', { value: a.id, selected: picked === a.id && !usedKinds.includes(a.id) }, optionLabel(a.id)))) : null,
+    h('optgroup', { label: 'Nguồn khác & Mở rộng không giới hạn' },
+      h('option', { value: 'custom-once' }, '✨ Công cụ AI lạ / mới (tự gõ tên ngay)…'),
+      h('option', { value: 'folder' }, '📁 Từ thư mục dự án có sẵn trên máy'),
+      h('option', { value: '__add_app__' }, '➕ Thêm hẳn công cụ AI mới vào danh sách…')));
 
   const targetSel = h('select', {},
     h('option', { value: '' }, '➕ Tạo thành dự án mới'),
@@ -1211,15 +1233,7 @@ async function importDialog(defaultTargetProjectId = null) {
       workdirInp,
       h('button', { type: 'button', class: 'small', onclick: async () => { const d = await safe(() => R.pickFolder()); if (d) workdirInp.value = d; } }, '📁 Chọn thư mục…')));
 
-  const pickerBar = h('div', { class: 'chips', style: 'margin:6px 0 8px' });
-  const contentBox = h('div', { class: 'tab-body' });
-
-  const hasWorkingBridge = (kind) => {
-    const ap = S.kinds[kind];
-    if (!ap || ap.bridge === 'none') return false;
-    const st = S.integrations?.[kind];
-    return st ? !!st.installed : ap.bridge === 'mcp';
-  };
+  const contentBox = h('div', { class: 'tab-body', style: 'margin-top:10px' });
 
   const renderPasteAndFilesPanel = async (sourceLabel, appObj = null) => {
     const targetProjectId = targetSel.value || null;
@@ -1242,7 +1256,7 @@ async function importDialog(defaultTargetProjectId = null) {
     const customNameInp = picked === 'custom-once' ? h('input', {
       type: 'text',
       value: customSourceName,
-      placeholder: 'Nhập tên công cụ AI (VD: Hailuo,genspark, Minimax, Devin, Coze…)',
+      placeholder: 'Nhập tên công cụ AI (VD: Hailuo, Genspark, Minimax, Devin, Coze…)',
       oninput: (e) => { customSourceName = e.target.value; },
     }) : null;
 
@@ -1300,44 +1314,7 @@ async function importDialog(defaultTargetProjectId = null) {
     const isExisting = !!targetSel.value;
     nameWrap.classList.toggle('hidden', isExisting);
     folderRow.classList.toggle('hidden', picked === 'folder');
-
-    const moreSel = h('select', {
-      class: 'small-select',
-      onchange: (e) => {
-        if (!e.target.value) return;
-        if (e.target.value === '__add_app__') {
-          closeModal();
-          appDialog(null, { defaultBridge: 'none' });
-          return;
-        }
-        picked = e.target.value;
-        renderBody();
-      },
-    },
-    h('option', { value: '' }, !quickKinds.includes(picked) && picked !== 'folder' && picked !== 'custom-once' && S.kinds[picked]
-      ? `🤖 Đang chọn: ${S.kinds[picked].label}`
-      : `🔎 Chọn từ ${allApps.length} công cụ AI khác…`),
-    allApps.map((a) => h('option', { value: a.id, selected: picked === a.id && !quickKinds.includes(picked) }, `${a.label}${a.bridge !== 'none' ? ' (có cầu nối)' : ''}`)),
-    h('option', { value: 'custom-once', selected: picked === 'custom-once' }, '✨ Nguồn AI lạ / tự gõ tên…'),
-    h('option', { value: '__add_app__' }, '➕ Lưu hẳn app AI mới vào danh mục…'));
-
-    fill(pickerBar,
-      ...quickKinds.map((k) => h('button', {
-        type: 'button',
-        class: 'small' + (picked === k ? ' active' : ''),
-        onclick: () => { picked = k; renderBody(); },
-      }, `🤖 ${S.kinds[k]?.label || k}`)),
-      moreSel,
-      h('button', {
-        type: 'button',
-        class: 'small' + (picked === 'custom-once' ? ' active' : ''),
-        onclick: () => { picked = 'custom-once'; renderBody(); },
-      }, '+ AI bất kỳ'),
-      h('button', {
-        type: 'button',
-        class: 'small' + (picked === 'folder' ? ' active' : ''),
-        onclick: () => { picked = 'folder'; renderBody(); },
-      }, '📁 Từ thư mục máy'));
+    sourceSel.value = picked;
 
     const targetProjectId = targetSel.value || null;
 
@@ -1389,15 +1366,28 @@ async function importDialog(defaultTargetProjectId = null) {
     }
   };
 
+  sourceSel.addEventListener('change', () => {
+    if (sourceSel.value === '__add_app__') {
+      sourceSel.value = picked;
+      closeModal();
+      appDialog(null, { defaultBridge: 'none' });
+      return;
+    }
+    picked = sourceSel.value;
+    renderBody();
+  });
   targetSel.addEventListener('change', renderBody);
   newName.addEventListener('change', renderBody);
-  openModal('📥 Đưa dự án & file từ AI (Online / Desktop) về NuaXospt', [
+
+  openModal('📥 Đưa dự án & file từ AI về NuaXospt', [
     h('div', { class: 'two-col' },
       h('div', {}, h('label', {}, 'Lưu vào đâu?'), targetSel),
       nameWrap),
+    h('label', { style: 'margin-top:8px' }, 'Bạn đang làm dở ở đâu?'),
+    h('div', { class: 'inline' },
+      sourceSel,
+      h('button', { type: 'button', class: 'small', title: 'Thêm hẳn một công cụ AI mới vào danh sách cố định', onclick: () => { closeModal(); appDialog(null, { defaultBridge: 'none' }); } }, '+ Thêm AI mới')),
     folderRow,
-    h('label', { style: 'margin-top:10px' }, 'Nguồn AI bạn đang làm dở (hỗ trợ không giới hạn công cụ):'),
-    pickerBar,
     contentBox,
   ], [h('button', { onclick: closeModal }, 'Đóng')]);
   renderBody();
