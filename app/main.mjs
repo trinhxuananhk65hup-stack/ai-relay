@@ -25,6 +25,7 @@ import * as threads from '../core/threads.js';
 import * as router from '../core/router.js';
 import * as autopilot from '../core/autopilot.js';
 import * as library from '../core/library.js';
+import * as importer from '../core/importer.js';
 import { safeStorage, webContents } from 'electron';
 import os from 'node:os';
 
@@ -1005,6 +1006,41 @@ const handlers = {
     const roots = [store.projectPaths(other.id).files, path.join(other.dir, 'assets'), ...(other.folders || []).map((f) => f.path)].map((r) => path.resolve(r));
     if (!roots.some((r) => abs === r || abs.startsWith(r + path.sep))) throw new Error('File không thuộc dự án đã nối');
     return shell.openPath(abs);
+  },
+  // ---------- Nhập từ chat AI / thư mục & Nhân bản dự án ----------
+  importChatPrompt: ({ mode, targetProjectId, newName }) => {
+    const targetProject = targetProjectId ? store.getProject(targetProjectId) : null;
+    const text = importer.importChatPrompt({ mode, targetProject, newName });
+    clipboard.writeText(text);
+    return text;
+  },
+  sendImportPromptToApp: async ({ appId, text }) => {
+    clipboard.writeText(text);
+    if (!accessibilityOk(true)) return { ok: false, needPermission: true, error: 'Cần quyền Trợ năng để tự dán vào app AI.' };
+    return automation.pasteIntoApp(appId, { newChat: false, expect: text });
+  },
+  importFromMarkdown: (args) => {
+    const p = importer.importFromMarkdown(args);
+    changed();
+    return projectView(p);
+  },
+  discoverLocalSessions: () => importer.discoverLocalSessions({ limit: 15 }),
+  importLocalSession: (args) => {
+    const p = importer.importLocalSession(args);
+    changed();
+    return projectView(p);
+  },
+  importFromFolder: async ({ name, category } = {}) => {
+    const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openDirectory'] }) : dialog.showOpenDialog({ properties: ['openDirectory'] }));
+    if (r.canceled) return null;
+    const p = importer.importFromFolder({ folderPath: r.filePaths[0], name, category });
+    changed();
+    return projectView(p);
+  },
+  cloneProject: (args) => {
+    const p = importer.cloneProject(args.sourceId, args);
+    changed();
+    return projectView(p);
   },
 };
 

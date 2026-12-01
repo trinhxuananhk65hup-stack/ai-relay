@@ -160,7 +160,7 @@ function renderSidebar() {
   const groups = STATUS_ORDER.map((s) => [s, S.projects.filter((p) => stateOf(p) === s).sort(byRecent)]).filter(([, ps]) => ps.length);
   fill(nav, 
     item('🏠 Tất cả dự án', view.name === 'home', () => go({ name: 'home' }), h('span', { class: 'count', text: String(S.projects.length) })),
-    item('🧰 Kho công cụ', view.name === 'ai', () => go({ name: 'ai' })),
+    item('🤖 Kho AI', view.name === 'ai', () => go({ name: 'ai' }), h('span', { class: 'count', text: String(S.accounts.length) })),
     item('📚 Rule & Skill', view.name === 'library', () => go({ name: 'library' })),
     item('☁︎ Sao lưu', view.name === 'backup', () => go({ name: 'backup' }), S.backup?.failed ? h('span', { class: 'count warn-text', text: '!' }) : null),
     item('🔐 Quyền', view.name === 'perms', () => go({ name: 'perms' })),
@@ -169,7 +169,7 @@ function renderSidebar() {
       ps.map((p) => item(
         h('span', { class: 'nav-name', title: p.state?.reason || '' }, s === 'idle' ? '' : `${STATUS_ICON[s]} `, p.name),
         view.name === 'project' && view.id === p.id,
-        () => go({ name: 'project', id: p.id, tab: view.id === p.id ? view.tab : 'threads' }),
+        () => go({ name: 'project', id: p.id, tab: view.id === p.id ? view.tab : 'overview' }),
         p.tasks?.total ? h('span', { class: 'count', text: `${p.tasks.percent}%` }) : null)),
     ]),
   );
@@ -199,7 +199,7 @@ function homeView() {
 
 function projectTile(p) {
   const owner = acc(p.ownerAccountId);
-  return h('article', { class: 'tile', onclick: () => go({ name: 'project', id: p.id, tab: 'threads' }) },
+  return h('article', { class: 'tile', onclick: () => go({ name: 'project', id: p.id, tab: 'overview' }) },
     h('div', { class: 'tile-head' },
       h('h3', { text: p.name }),
       stateChip(p)),
@@ -233,12 +233,19 @@ function aiView() {
     board);
 }
 
-// ---------- Trang một dự án ----------
-const TABS = [['threads', '💬 Luồng'], ['results', '🏁 Kết quả'], ['overview', 'Tổng quan'], ['tasks', 'Công việc'], ['jobs', 'Việc con'], ['assets', 'Tài nguyên'], ['files', 'Thư mục & file'], ['links', '🔗 Nối & Rule'], ['history', 'Lịch sử'], ['docs', 'Nhật ký & bàn giao']];
+// ---------- Trang một dự án (6 tab gọn gàng cho mô hình Trung tâm chỉ huy) ----------
+const TABS = [
+  ['overview', '📋 Tổng quan'],
+  ['tasks', '✓ Công việc'],
+  ['files', '📁 Thư mục & tài nguyên'],
+  ['links', '🔗 Nối & Rule'],
+  ['threads', '⚡ Chạy song song'],
+  ['history', '🕘 Lịch sử & Nhật ký'],
+];
 let folderCache = { id: null, at: 0, data: null };
 
 function projectPage(el, p) {
-  const tab = TABS.some(([k]) => k === view.tab) ? view.tab : 'threads';
+  const tab = TABS.some(([k]) => k === view.tab) ? view.tab : 'overview';
   const owner = acc(p.ownerAccountId);
   // Mở xem dự án vừa xong phiên: chuyển về "Không hoạt động" (như đã đọc).
   if (stateOf(p) === 'done') R.markSeen(p.id).catch(() => {});
@@ -257,6 +264,8 @@ function projectPage(el, p) {
         h('span', { class: 'badge', text: categoryLabel(p.category) }),
         p.deadline ? h('span', { class: 'badge', text: `⏰ Hạn ${p.deadline}` }) : null),
       h('div', { class: 'row' },
+        h('button', { class: 'small', title: 'Nhập thêm dữ liệu từ một cuộc trò chuyện đang mở trên app AI', onclick: () => importDialog(p.id) }, '📥 Nhập từ chat'),
+        h('button', { class: 'small', title: 'Sao chép dự án này thành một dự án mới', onclick: () => cloneProjectDialog(p) }, '📋 Nhân bản'),
         h('button', { class: 'small', onclick: () => projectDialog(p) }, '✎ Sửa'),
         h('button', { class: 'small danger', onclick: () => deleteProjectConfirm(p) }, 'Xoá'))),
     p.goal ? h('p', { class: 'goal', text: p.goal }) : null,
@@ -267,24 +276,19 @@ function projectPage(el, p) {
       h('div', { class: 'row' },
         p.pendingHandoff
           ? h('button', { class: 'small primary', onclick: () => { moveWatch = p.id; moveKey = ''; refresh(); } }, 'Tiếp tục chuyển')
-          : h('button', { class: 'small primary', title: 'Gửi lời nhắn để AI tiếp tục dự án', onclick: () => copyResume(p) }, '▶ Làm tiếp'),
+          : h('button', { class: 'small primary', title: 'Mở app AI và gửi lời nhắn làm tiếp', onclick: () => copyResume(p) }, '▶ Làm tiếp trên app'),
         h('button', { class: 'small', title: 'Nhờ AI đang dùng viết bàn giao', onclick: () => handoffNow(p) }, 'Bàn giao ngay'),
         moveSel)),
     h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('button', { class: 'small' + (k === tab ? ' active' : ''), onclick: () => go({ ...view, tab: k }) }, label,
-      k === 'jobs' && p.openJobs ? h('span', { class: 'tab-count', text: String(p.openJobs) }) : null,
       k === 'links' && ((p.links?.length || 0) + (p.rules?.length || 0) + (p.skills?.length || 0)) ? h('span', { class: 'tab-count', text: String((p.links?.length || 0) + (p.rules?.length || 0) + (p.skills?.length || 0)) }) : null,
-      k === 'threads' && p.threadsRunning ? h('span', { class: 'tab-count', text: `${p.threadsRunning} chạy` }) : null))),
+      k === 'threads' && (p.threadsRunning || p.openJobs) ? h('span', { class: 'tab-count', text: String((p.threadsRunning || 0) + (p.openJobs || 0)) }) : null))),
     body));
-  if (tab === 'threads') threadsTab(body, p);
-  else if (tab === 'results') resultsTab(body, p);
-  else if (tab === 'jobs') jobsTab(body, p);
-  else if (tab === 'assets') assetsTab(body, p);
-  else if (tab === 'links') linksAndRulesTab(body, p);
-  else if (tab === 'history') historyTab(body, p);
-  else if (tab === 'overview') overviewTab(body, p);
+  if (tab === 'overview') overviewTab(body, p);
   else if (tab === 'tasks') tasksTab(body, p);
-  else if (tab === 'files') filesTab(body, p);
-  else docsTab(body, p);
+  else if (tab === 'files') filesAndAssetsTab(body, p);
+  else if (tab === 'links') linksAndRulesTab(body, p);
+  else if (tab === 'threads') parallelHubTab(body, p);
+  else historyAndDocsTab(body, p);
 }
 
 async function loadFolders(p, force = false) {
@@ -1224,6 +1228,7 @@ function settingsDialog() {
 }
 
 $('#btn-new-project').addEventListener('click', () => projectDialog());
+$('#btn-import')?.addEventListener('click', () => importDialog());
 $('#btn-new-account').addEventListener('click', () => accountDialog());
 $('#btn-settings').addEventListener('click', () => settingsDialog());
 

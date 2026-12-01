@@ -13,6 +13,7 @@ import * as toolsMod from '../core/tools.js';
 import * as backup from '../core/backup.js';
 import * as templates from '../core/templates.js';
 import * as library from '../core/library.js';
+import * as importer from '../core/importer.js';
 import { findCli } from '../core/automation.js';
 
 toolsMod.setCliFinder(findCli);
@@ -415,6 +416,79 @@ export function createServer() {
     wrap(async ({ project, other_project, file_path }) => {
       const dest = store.copyFromLinkedProject(project, other_project, file_path);
       return ok(`Đã chép sang dự án hiện tại: ${dest}`);
+    }),
+  );
+
+  // ---------- Nhập từ cuộc trò chuyện đang mở & Nhân bản dự án ----------
+  server.registerTool(
+    'import_session',
+    {
+      description:
+        'Nhập toàn bộ một cuộc trò chuyện / dự án đang làm vào NuaXospt: tạo dự án mới (khi không truyền target_project) hoặc cập nhật vào dự án đang có, lưu bàn giao STATE.md, quyết định, và tự tạo công việc từ nextSteps.',
+      inputSchema: {
+        target_project: z.string().optional().describe('Id hoặc tên dự án đang có (để trống = tạo dự án mới)'),
+        name: z.string().optional().describe('Tên dự án mới (nếu tạo mới)'),
+        goal: z.string().optional(),
+        workdir: z.string().optional().describe('Thư mục làm việc trên máy nếu có'),
+        category: z.enum(['code', 'video', 'other']).optional(),
+        agent: z.string().optional().describe('Tên AI đang nhập, ví dụ "Claude Desktop", "Antigravity"'),
+        done: strList,
+        inProgress: strList,
+        nextSteps: strList,
+        triedFailed: strList,
+        decisions: strList,
+        files: strList,
+        notes: z.string().optional(),
+        summary: z.string().optional(),
+      },
+    },
+    wrap(async (a) => {
+      const p = importer.importStructured({
+        targetProject: a.target_project || null,
+        name: a.name || '',
+        goal: a.goal || '',
+        workdir: a.workdir || null,
+        category: a.category || 'other',
+        agent: a.agent || 'AI',
+        done: a.done || [],
+        inProgress: a.inProgress || [],
+        nextSteps: a.nextSteps || [],
+        triedFailed: a.triedFailed || [],
+        decisions: a.decisions || [],
+        files: a.files || [],
+        notes: a.notes || '',
+        summary: a.summary || '',
+      });
+      return ok(`Đã nhập vào NuaXospt: dự án "${p.name}" (id: ${p.id}) tại ${p.dir}.`);
+    }),
+  );
+
+  server.registerTool(
+    'clone_project',
+    {
+      description: 'Nhân bản (sao chép) một dự án trong NuaXospt thành dự án mới để làm đợt/phiên bản tiếp theo.',
+      inputSchema: {
+        source: z.string().describe('Id hoặc tên dự án gốc'),
+        name: z.string().describe('Tên dự án mới'),
+        goal: z.string().optional(),
+        workdir: z.string().optional(),
+        reset_tasks: z.boolean().optional().describe('Đặt lại các công việc thành chưa xong (mặc định true)'),
+        copy_state: z.boolean().optional().describe('Chép luôn bản bàn giao STATE.md (mặc định false)'),
+        copy_files: z.boolean().optional().describe('Chép các file trong bộ nhớ dự án (mặc định false)'),
+        link_to_source: z.boolean().optional().describe('Tự động nối dự án mới với dự án gốc (mặc định true)'),
+      },
+    },
+    wrap(async (a) => {
+      const p = importer.cloneProject(a.source, {
+        name: a.name,
+        goal: a.goal ?? null,
+        workdir: a.workdir || null,
+        resetTasks: a.reset_tasks !== false,
+        copyState: !!a.copy_state,
+        copyFiles: !!a.copy_files,
+        linkToSource: a.link_to_source !== false,
+      });
+      return ok(`Đã nhân bản thành dự án "${p.name}" (id: ${p.id})${a.link_to_source !== false ? ' và đã nối với dự án gốc' : ''}.`);
     }),
   );
 

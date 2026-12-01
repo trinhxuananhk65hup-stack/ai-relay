@@ -325,14 +325,15 @@ async function toolsPage(el) {
         t.status.note ? h('span', { class: 'muted', text: ` · ${t.status.note}` }) : null));
   });
   fill(el, h('div', { class: 'project-page' },
-    h('div', { class: 'pp-head' }, h('h2', { text: '🧰 Kho công cụ' }), h('button', { class: 'primary small', onclick: () => toolDialog(null, el) }, '+ Thêm công cụ')),
-    h('p', { class: 'muted small-text', text: 'Các AI/ứng dụng mà NuaXospt giao việc. Thứ tự từ trên xuống là thứ tự ưu tiên khi tự chọn công cụ. Mỗi công cụ có thể bật nhiều cách kết nối; NuaXospt dùng CLI → API → Dán theo thứ tự đó. Công cụ hết token sẽ được bỏ qua và tự sẵn sàng lại sau vài giờ.' }),
-    h('section', { class: 'panel' }, h('h3', { text: '🔑 API key (tuỳ chọn)' }),
-      h('p', { class: 'muted small-text', text: meta.secretsOk ? 'Key được mã hoá bằng Keychain của macOS, không bao giờ nằm trong file dự án, nhật ký, bản sao lưu hay gửi cho AI.' : '⚠️ Keychain chưa sẵn sàng, chưa lưu được API key.' }),
-      keys),
-    cards,
-    h('h2', { text: '👤 Tài khoản AI' }),
-    aiView()));
+    h('div', { class: 'pp-head' }, h('h2', { text: '🤖 Kho AI' }), h('button', { class: 'small', onclick: () => toolDialog(null, el) }, '+ Thêm công cụ chạy nền')),
+    aiView(),
+    h('details', { style: 'margin-top:14px' },
+      h('summary', { class: 'small-text' }, h('b', { text: '⚙️ Cấu hình nâng cao: Công cụ chạy song song (CLI) & API key tuỳ chọn' })),
+      h('p', { class: 'muted small-text', text: 'Dùng khi bạn muốn thả nhiều việc chạy nền tự động trong tab "⚡ Chạy song song". Model được chọn trực tiếp trên từng app AI khi bạn làm việc.' }),
+      h('section', { class: 'panel' }, h('h3', { text: '🔑 API key (tuỳ chọn)' }),
+        h('p', { class: 'muted small-text', text: meta.secretsOk ? 'Key được mã hoá bằng Keychain của macOS, không bao giờ nằm trong file dự án, nhật ký, bản sao lưu hay gửi cho AI.' : '⚠️ Keychain chưa sẵn sàng, chưa lưu được API key.' }),
+        keys),
+      cards)));
 }
 
 function toolDialog(t, el) {
@@ -342,13 +343,11 @@ function toolDialog(t, el) {
     h('input', { type: 'checkbox', value: k, checked: !!t?.capabilities?.includes(k) }), ` ${CAP_ICON[k]} ${v}`)));
   const appSel = h('select', {}, h('option', { value: '' }, '(không dán vào app)'), Object.values(S.kinds).map((k) => h('option', { value: k.id, selected: t?.app === k.id }, k.label)));
   const apiSel = h('select', {}, h('option', { value: '' }, '(không dùng API)'), Object.entries(meta.providers).map(([k, v]) => h('option', { value: k, selected: t?.api === k }, v.label)));
-  const model = h('input', { type: 'text', value: t?.model || '', placeholder: 'Để trống = mặc định của công cụ' });
   openModal(t ? `Công cụ: ${t.label}` : 'Thêm công cụ', [
     h('label', {}, 'Tên công cụ'), label,
     h('label', {}, 'Năng lực'), caps,
     h('label', {}, 'Dán vào app ', h('span', { class: 'hint', text: '(app/web để NuaXospt mở và dán lời nhắn; thêm app mới trong Cài đặt → Ứng dụng AI)' })), appSel,
-    h('label', {}, 'API ', h('span', { class: 'hint', text: '(nhà cung cấp hỗ trợ sẵn; nhập key ở Kho công cụ)' })), apiSel,
-    h('label', {}, 'Model'), model,
+    h('label', {}, 'API ', h('span', { class: 'hint', text: '(nhà cung cấp hỗ trợ sẵn; nhập key ở Kho AI)' })), apiSel,
     t?.cli ? h('p', { class: 'muted small-text', text: `Lệnh chạy nền: ${t.cli}${t.cliPath ? ` (${t.cliPath})` : ' — chưa cài trên máy'}` }) : null,
   ], [
     t && (!t.builtin || t.edited !== false) ? h('button', { onclick: async () => {
@@ -359,7 +358,7 @@ function toolDialog(t, el) {
     } }, t.builtin ? 'Về mặc định' : 'Xoá') : null,
     h('button', { onclick: closeModal }, 'Huỷ'),
     h('button', { class: 'primary', onclick: async () => {
-      const data = { label: label.value, capabilities: [...caps.querySelectorAll('input:checked')].map((i) => i.value), app: appSel.value || null, api: apiSel.value || null, model: model.value };
+      const data = { label: label.value, capabilities: [...caps.querySelectorAll('input:checked')].map((i) => i.value), app: appSel.value || null, api: apiSel.value || null };
       if (await safe(() => R.saveTool({ id: t?.id || null, data }), 'Đã lưu công cụ')) {
         closeModal();
         toolsPage(el);
@@ -513,7 +512,6 @@ function toolOptions(list, selected) {
 function newThreadForm(p, T, onDone, compact = false) {
   const title = h('input', { type: 'text', placeholder: 'Tên luồng / nhiệm vụ, ví dụ: Viết kịch bản tập 3' });
   const tool = h('select', {}, toolOptions(T.list, T.list.find((t) => t.modes.cli && t.status.state !== 'exhausted')?.id));
-  const model = h('input', { type: 'text', class: 'model-input', placeholder: 'Model (để trống = mặc định)' });
   const iso = h('input', { type: 'checkbox', checked: p.category === 'code' });
   const msg = h('textarea', { placeholder: 'Tin nhắn đầu tiên cho luồng này… (có thể để trống)' });
   msg.style.minHeight = compact ? '70px' : '100px';
@@ -527,7 +525,7 @@ function newThreadForm(p, T, onDone, compact = false) {
       }
       return;
     }
-    const t = await safe(() => R.createThread({ id: p.id, title: title.value || null, toolId: tool.value, model: model.value, isolate: iso.checked, message: msg.value }), 'Đã mở luồng');
+    const t = await safe(() => R.createThread({ id: p.id, title: title.value || null, toolId: tool.value, isolate: iso.checked, message: msg.value }), 'Đã mở luồng');
     if (t) onDone(t);
   };
   msg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) create(); });
@@ -535,7 +533,7 @@ function newThreadForm(p, T, onDone, compact = false) {
     h('h3', { text: '➕ Luồng mới' }),
     h('p', { class: 'muted small-text', text: 'Mỗi luồng chạy song song với các luồng khác. Mẹo: dán danh sách nhiều việc (1. ... 2. ... 3. ...) và để trống tên luồng để NuaXospt tự tách thành nhiều luồng chạy song song (0 token).' }),
     title,
-    h('div', { class: 'row', style: 'margin-top:8px' }, tool, model),
+    h('div', { class: 'row', style: 'margin-top:8px' }, tool),
     h('label', { class: 'inline check small-text', title: 'Thư mục chính là kho git: mỗi luồng làm trên một nhánh riêng (git worktree), xong mới gộp — các luồng không giẫm chân nhau' }, iso, ' Làm trong nhánh riêng (git) để chạy song song an toàn'),
     msg,
     h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'primary', onclick: create }, 'Mở luồng'), h('span', { class: 'muted small-text', text: '⌘+Enter để mở' })));
@@ -893,4 +891,181 @@ async function linksAndRulesTab(body, p) {
           : h('p', { class: 'muted small-text', text: 'Chưa có Skill nào trong kho.' }))));
 
   fill(body, linksSection, ...linkedCards, libSection);
+}
+
+
+// ---------- Các tab gộp gọn gàng (v0.7) ----------
+function filesAndAssetsTab(body, p) {
+  const sub = view.sub === 'assets' ? 'assets' : 'folders';
+  const inner = h('div', { class: 'tab-body' });
+  fill(body,
+    h('div', { class: 'chips' }, [
+      ['folders', '📁 Thư mục trên máy'],
+      ['assets', '🖼️ Tài nguyên & kết quả'],
+    ].map(([k, label]) => h('button', { class: 'small' + (sub === k ? ' active' : ''), onclick: () => go({ ...view, sub: k }) }, label))),
+    inner);
+  if (sub === 'assets') assetsTab(inner, p);
+  else filesTab(inner, p);
+}
+
+function parallelHubTab(body, p) {
+  const sub = ['threads', 'jobs', 'results'].includes(view.sub) ? view.sub : 'threads';
+  const inner = h('div', { class: 'tab-body' });
+  fill(body,
+    h('div', { class: 'chips' }, [
+      ['threads', '💬 Luồng song song'],
+      ['jobs', `🔧 Việc con${p.openJobs ? ` (${p.openJobs})` : ''}`],
+      ['results', '🏁 Kết quả (KET-QUA.md)'],
+    ].map(([k, label]) => h('button', { class: 'small' + (sub === k ? ' active' : ''), onclick: () => go({ ...view, sub: k }) }, label))),
+    inner);
+  if (sub === 'jobs') jobsTab(inner, p);
+  else if (sub === 'results') resultsTab(inner, p);
+  else threadsTab(inner, p);
+}
+
+function historyAndDocsTab(body, p) {
+  const sub = view.sub === 'backup' ? 'backup' : 'docs';
+  const inner = h('div', { class: 'tab-body' });
+  fill(body,
+    h('div', { class: 'chips' }, [
+      ['docs', '📄 Bàn giao, Quyết định & Nhật ký'],
+      ['backup', '🕘 Mốc lịch sử sao lưu'],
+    ].map(([k, label]) => h('button', { class: 'small' + (sub === k ? ' active' : ''), onclick: () => go({ ...view, sub: k }) }, label))),
+    inner);
+  if (sub === 'backup') historyTab(inner, p);
+  else docsTab(inner, p);
+}
+
+// ---------- 📥 Nhập dữ liệu từ chat AI / phiên trên máy / thư mục ----------
+async function importDialog(defaultTargetProjectId = null) {
+  let mode = 'mcp'; // 'mcp' | 'paste' | 'local' | 'folder'
+  const targetSel = h('select', {},
+    h('option', { value: '' }, '➕ Tạo dự án mới'),
+    S.projects.map((p) => h('option', { value: p.id, selected: p.id === defaultTargetProjectId }, `Nhập vào dự án đang có: ${p.name}`)));
+  const newName = h('input', { type: 'text', placeholder: 'Tên dự án mới (để trống = AI tự đặt theo nội dung chat)' });
+  const contentBox = h('div', { class: 'tab-body' });
+  const tabsBar = h('div', { class: 'tabs' });
+  const MODES = [
+    ['mcp', '🔌 Từ chat đang mở (MCP)'],
+    ['paste', '📋 Dán từ ChatGPT / Gemini'],
+    ['local', '💻 Phiên trên máy (0 token)'],
+    ['folder', '📁 Từ thư mục có sẵn (0 token)'],
+  ];
+
+  const renderTab = async () => {
+    fill(tabsBar, MODES.map(([k, label]) => h('button', { class: 'small' + (mode === k ? ' active' : ''), onclick: () => { mode = k; renderTab(); } }, label)));
+    const targetProjectId = targetSel.value || null;
+    if (mode === 'mcp') {
+      const prompt = await safe(() => R.importChatPrompt({ mode: 'mcp', targetProjectId, newName: newName.value.trim() }));
+      const mcpApps = Object.values(S.kinds).filter((k) => k.bridge === 'mcp' && k.appName);
+      fill(contentBox,
+        h('p', { class: 'muted small-text', text: 'Dùng cho Claude Desktop, Antigravity, Cursor (đã cài cầu nối MCP). Mở đúng cuộc trò chuyện đang làm, rồi bấm nút Gửi bên dưới (hoặc dán tay Cmd+V): AI sẽ tự gọi import_session lưu toàn bộ vào NuaXospt.' }),
+        copyBox(prompt || ''),
+        h('div', { class: 'row' }, mcpApps.map((ap) => h('button', { class: 'small primary', onclick: async () => {
+          const r = await safe(() => R.sendImportPromptToApp({ appId: ap.id, text: prompt }));
+          if (r?.ok) toast(`Đã gửi lệnh nhập vào ${ap.label}. Đợi vài giây dự án sẽ hiện trong NuaXospt.`);
+          else if (r) toast(r.error || `Chưa gửi được vào ${ap.label}, lời nhắn đã sao chép sẵn để bạn dán tay.`, true);
+        } }, `Gửi vào ${ap.label}`))));
+    } else if (mode === 'paste') {
+      const prompt = await safe(() => R.importChatPrompt({ mode: 'paste', targetProjectId, newName: newName.value.trim() }));
+      const pasted = h('textarea', { placeholder: 'Dán câu trả lời Markdown của ChatGPT / Gemini / AI bất kỳ vào đây…' });
+      pasted.style.minHeight = '140px';
+      const workdir = h('input', { type: 'text', placeholder: 'Thư mục làm việc trên máy (không bắt buộc)' });
+      fill(contentBox,
+        h('p', { class: 'muted small-text', text: 'Bước 1: Sao chép lời nhắn dưới đây, dán vào chat AI đang làm để AI xuất bản tóm tắt chuẩn.' }),
+        copyBox(prompt || ''),
+        h('label', {}, 'Bước 2: Dán câu trả lời của AI vào đây'), pasted,
+        h('label', {}, 'Thư mục làm việc (tuỳ chọn)'),
+        h('div', { class: 'inline' }, workdir, h('button', { onclick: async () => { const d = await safe(() => R.pickFolder()); if (d) workdir.value = d; } }, 'Chọn…')),
+        h('button', { class: 'primary', style: 'margin-top:8px', onclick: async () => {
+          const p = await safe(() => R.importFromMarkdown({ text: pasted.value, targetProject: targetSel.value || null, name: newName.value.trim(), workdir: workdir.value.trim() || null }), 'Đã nhập dự án vào NuaXospt');
+          if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
+        } }, 'Nhập vào NuaXospt'));
+    } else if (mode === 'local') {
+      fill(contentBox, h('p', { class: 'muted small-text', text: 'Đang quét phiên Claude Code / Codex trên máy…' }));
+      const sessions = await safe(() => R.discoverLocalSessions());
+      if (!sessions?.length) {
+        fill(contentBox, h('p', { class: 'muted small-text', text: 'Không tìm thấy phiên Claude Code hoặc Codex nào trên máy.' }));
+      } else {
+        fill(contentBox,
+          h('p', { class: 'muted small-text', text: 'Nhập trực tiếp từ lịch sử lưu trên máy (không gọi AI, 0 token):' }),
+          h('ul', { class: 'plain' }, sessions.map((s) => h('li', { class: 'bridge-row' },
+            h('div', {}, h('b', { text: `${s.tool} · ${s.cwd ? s.cwd.split('/').pop() : s.sessionId.slice(0, 8)}` }),
+              h('div', { class: 'muted small-text', text: `${ago(s.mtime)} · ${s.preview}` })),
+            h('button', { class: 'small primary', onclick: async () => {
+              const p = await safe(() => R.importLocalSession({ file: s.file, tool: s.tool, targetProject: targetSel.value || null, name: newName.value.trim() }), 'Đã nhập phiên vào NuaXospt');
+              if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
+            } }, 'Nhập')))));
+      }
+    } else {
+      const cat = h('select', {}, Object.entries(S.categories || {}).map(([k, v]) => h('option', { value: k, selected: k === 'code' }, v)));
+      fill(contentBox,
+        h('p', { class: 'muted small-text', text: 'Chọn một thư mục dự án đã làm dở trên máy: NuaXospt tự đọc README, nhánh git và commit gần nhất để tạo dự án ngay (0 token).' }),
+        h('label', {}, 'Loại dự án'), cat,
+        h('button', { class: 'primary', style: 'margin-top:10px', onclick: async () => {
+          const p = await safe(() => R.importFromFolder({ name: newName.value.trim(), category: cat.value }), 'Đã nhập dự án từ thư mục');
+          if (p) { closeModal(); go({ name: 'project', id: p.id, tab: 'overview' }); }
+        } }, '📁 Chọn thư mục trên máy…'));
+    }
+  };
+
+  targetSel.addEventListener('change', renderTab);
+  newName.addEventListener('change', renderTab);
+  openModal('📥 Nhập dự án từ chat AI / máy', [
+    h('div', { class: 'two-col' },
+      h('div', {}, h('label', {}, 'Đích đến'), targetSel),
+      h('div', {}, h('label', {}, 'Tên dự án mới (nếu tạo mới)'), newName)),
+    h('div', { style: 'margin-top:10px' }, tabsBar),
+    contentBox,
+  ], [h('button', { onclick: closeModal }, 'Đóng')]);
+  renderTab();
+}
+
+// ---------- 📋 Nhân bản (sao chép) dự án thành dự án khác ----------
+function cloneProjectDialog(p) {
+  const name = h('input', { type: 'text', value: `${p.name} (bản sao)` });
+  const goal = h('input', { type: 'text', value: p.goal || '' });
+  const workdir = h('input', { type: 'text', placeholder: 'Để trống hoặc chọn thư mục làm việc mới (không tự copy thư mục cũ)' });
+  const copyTasks = h('input', { type: 'checkbox', checked: true });
+  const resetTasks = h('input', { type: 'checkbox', checked: true });
+  const copyLibrary = h('input', { type: 'checkbox', checked: true });
+  const copyDecisions = h('input', { type: 'checkbox', checked: true });
+  const copyState = h('input', { type: 'checkbox', checked: false });
+  const copyFiles = h('input', { type: 'checkbox', checked: false });
+  const linkToSource = h('input', { type: 'checkbox', checked: true });
+  openModal(`📋 Nhân bản dự án "${p.name}"`, [
+    h('p', { class: 'muted small-text', text: 'Tạo một dự án mới dựa trên khung, quy định và Rule/Skill của dự án này để làm đợt/phiên bản tiếp theo.' }),
+    h('label', {}, 'Tên dự án mới'), name,
+    h('label', {}, 'Mục tiêu'), goal,
+    h('label', {}, 'Thư mục làm việc mới (tuỳ chọn)'),
+    h('div', { class: 'inline' }, workdir, h('button', { onclick: async () => { const d = await safe(() => R.pickFolder()); if (d) workdir.value = d; } }, 'Chọn…')),
+    h('label', {}, 'Sao chép những gì'),
+    h('div', { class: 'ap-opts' },
+      h('label', { class: 'inline check small-text' }, copyTasks, ' Khung công việc (TASKS.md)'),
+      h('label', { class: 'inline check small-text' }, resetTasks, ' Đặt lại toàn bộ công việc thành chưa xong (để làm đợt mới)'),
+      h('label', { class: 'inline check small-text' }, copyLibrary, ' Các Rule & Skill đã áp'),
+      h('label', { class: 'inline check small-text' }, copyDecisions, ' Quyết định & kinh nghiệm đã thử (DECISIONS.md)'),
+      h('label', { class: 'inline check small-text' }, copyState, ' Bản bàn giao gần nhất (STATE.md)'),
+      h('label', { class: 'inline check small-text' }, copyFiles, ' File trong bộ nhớ dự án (files/)'),
+      h('label', { class: 'inline check small-text' }, linkToSource, ' Tự động nối với dự án gốc (để đọc nội dung & dùng file của dự án gốc)')),
+  ], [
+    h('button', { onclick: closeModal }, 'Huỷ'),
+    h('button', { class: 'primary', onclick: async () => {
+      const dst = await safe(() => R.cloneProject({
+        sourceId: p.id,
+        name: name.value.trim(),
+        goal: goal.value.trim(),
+        workdir: workdir.value.trim() || null,
+        copyTasks: copyTasks.checked,
+        resetTasks: resetTasks.checked,
+        copyLibrary: copyLibrary.checked,
+        copyDecisions: copyDecisions.checked,
+        copyState: copyState.checked,
+        copyFiles: copyFiles.checked,
+        linkToSource: linkToSource.checked,
+      }), 'Đã nhân bản dự án');
+      if (dst) { closeModal(); go({ name: 'project', id: dst.id, tab: 'overview' }); }
+    } }, 'Nhân bản'),
+  ]);
+  name.select();
 }
