@@ -62,8 +62,8 @@ async function autoHandoff(id) {
   }
   if (automation.appNameFor(acc) && cfg.autoPaste) {
     if (!accessibilityOk(true)) return { method: 'need-permission', prompt };
-    const r = await automation.pasteIntoApp(acc, { newChat: false });
-    if (!r.ok) return { method: r.needPermission ? 'need-permission' : 'manual', prompt, error: r.error };
+    const r = await automation.pasteIntoApp(acc, { newChat: false, expect: prompt });
+    if (!r.ok) return { method: r.needPermission ? 'need-permission' : 'manual', prompt, error: r.error, uncertain: !!r.uncertain, accountId: acc.id };
     return { method: acc.kind === 'claude-desktop' ? 'desktop' : 'desktop-reply', prompt, since: p.lastHandoffAt };
   }
   return { method: 'manual', prompt };
@@ -78,9 +78,10 @@ async function autoResume(id, to) {
   const cfg = store.loadConfig();
   const canPaste = !!(automation.appNameFor(to) && cfg.autoPaste);
   if (canPaste && cfg.resumeMode === 'newchat' && accessibilityOk(false)) {
-    const r = await automation.pasteIntoApp(to, { newChat: true });
+    const r = await automation.pasteIntoApp(to, { newChat: true, expect: prompt });
     if (r.ok) store.markResumeSent(id, { accountId: to.id, how: 'tự mở chat mới' });
-    return { prompt, autoSent: r.ok, error: r.ok ? null : r.error };
+    if (!r.ok) return { prompt, autoSent: false, canSend: true, sendError: r.error, uncertain: !!r.uncertain };
+    return { prompt, autoSent: true };
   }
   if (canPaste) openAiApp(to.id);
   return { prompt, autoSent: false, canSend: canPaste };
@@ -93,8 +94,9 @@ async function sendResume(id) {
   const to = store.getAccount(p.ownerAccountId);
   if (!automation.appNameFor(to)) throw new Error('Tài khoản này chưa có app trên Mac để tự gửi, hãy dán tay (hoặc ghi "Tên app trên Mac" khi sửa tài khoản).');
   if (!accessibilityOk(true)) return { ok: false, needPermission: true };
-  clipboard.writeText(handoff.resumePrompt(id, to));
-  const r = await automation.pasteIntoApp(to, { newChat: false });
+  const prompt = handoff.resumePrompt(id, to);
+  clipboard.writeText(prompt);
+  const r = await automation.pasteIntoApp(to, { newChat: false, expect: prompt });
   if (r.ok) store.markResumeSent(id, { accountId: to.id, how: 'gửi vào chat bạn chọn' });
   return r;
 }
@@ -244,8 +246,9 @@ const handlers = {
   },
   testPaste: async (kind) => {
     const k = typeof kind === 'string' && kind ? kind : 'claude-desktop';
-    clipboard.writeText('Thử NuaXospt: nếu bạn thấy dòng này trong ô chat thì tự gửi đã hoạt động (không cần gửi).');
-    return automation.pasteIntoApp(k, { send: false });
+    const line = 'Thử NuaXospt: nếu bạn thấy dòng này trong ô chat thì tự gửi đã hoạt động (không cần gửi).';
+    clipboard.writeText(line);
+    return automation.pasteIntoApp(k, { send: false, expect: line });
   },
   startMove: ({ id, toAccountId }) => {
     const p = store.requestMove(id, toAccountId);
@@ -271,6 +274,11 @@ const handlers = {
   saveApp: ({ id, data }) => store.saveApp(id || null, data),
   resetApp: (id) => store.resetApp(id),
   sendResume: (id) => sendResume(id),
+  pressSend: async ({ accountId, projectId }) => {
+    const r = await automation.pressSend(store.getAccount(accountId));
+    if (r.ok && projectId) store.markResumeSent(projectId, { accountId, how: 'bạn xác nhận rồi gửi' });
+    return r;
+  },
   openFolder: (id) => shell.openPath(store.getProject(id).dir),
   openFiles: (id) => shell.openPath(store.projectPaths(id).files),
   openDoc: ({ id, doc }) => shell.openPath(store.projectPaths(id)[doc]),

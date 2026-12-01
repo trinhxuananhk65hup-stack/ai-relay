@@ -297,6 +297,8 @@ function appDialog(id) {
   const url = f(ap.url, 'https://… (mở khi không có app trên Mac)');
   const newChat = f(ap.newChatKey, 'Ví dụ: cmd+n, cmd+shift+o. Để trống nếu không có');
   newChat.setAttribute('list', 'nx-keys');
+  const focusK = f(ap.focusKey, 'Không bắt buộc. Phím đưa con trỏ vào ô chat trước khi dán, ví dụ escape');
+  focusK.setAttribute('list', 'nx-keys');
   const send = h('select', {}, [['enter', 'Enter'], ['cmd+enter', 'Cmd + Enter'], ['ctrl+enter', 'Ctrl + Enter']].map(([v, t]) => h('option', { value: v, selected: ap.sendKey === v }, t)));
   const delay = f(String(ap.openDelay ?? 1.5), '', 'number');
   delay.setAttribute('step', '0.5');
@@ -316,7 +318,7 @@ function appDialog(id) {
     foot.push(h('button', { title: 'Mở app và dán thử một dòng, không gửi', onclick: () => safe(() => R.testPaste(id)).then((r) => r && toast(r.ok ? `Đã dán thử vào ${ap.label} (không gửi)` : `Chưa được: ${r.error || ''}`, !r.ok)) }, 'Dán thử'));
   }
   foot.push(h('button', { class: 'primary', onclick: async () => {
-    const data = { label: label.value, appName: appName.value, url: url.value, newChatKey: newChat.value, sendKey: send.value, openDelay: Number(delay.value), aliases: aliases.value, limitHint: hint.value };
+    const data = { label: label.value, appName: appName.value, url: url.value, newChatKey: newChat.value, focusKey: focusK.value, sendKey: send.value, openDelay: Number(delay.value), aliases: aliases.value, limitHint: hint.value };
     if (await safe(() => R.saveApp({ id, data }), 'Đã lưu thông tin app')) {
       await refresh();
       settingsDialog();
@@ -330,7 +332,8 @@ function appDialog(id) {
     h('label', {}, 'Tên app trên Mac'), appName,
     h('label', {}, 'Địa chỉ web'), url,
     h('label', {}, 'Phím mở chat mới ', h('span', { class: 'hint', text: '(dùng khi bật "Tự mở chat mới" trong Cài đặt)' })), newChat,
-    h('datalist', { id: 'nx-keys' }, ['cmd+n', 'cmd+shift+o', 'cmd+k', 'cmd+l', 'cmd+shift+n', 'cmd+t'].map((k) => h('option', { value: k }))),
+    h('datalist', { id: 'nx-keys' }, ['cmd+n', 'cmd+shift+o', 'cmd+k', 'cmd+l', 'cmd+shift+n', 'cmd+t', 'escape', 'shift+escape'].map((k) => h('option', { value: k }))),
+    h('label', {}, 'Phím đưa con trỏ vào ô chat ', h('span', { class: 'hint', text: '(thường để trống: NuaXospt tự tìm ô chat và kiểm tra chữ đã vào đúng ô trước khi gửi)' })), focusK,
     h('label', {}, 'Phím gửi tin nhắn'), send,
     h('label', {}, 'Chờ app mở (giây) ', h('span', { class: 'hint', text: '(tăng lên nếu app mở chậm và bị dán hụt)' })), delay,
     h('label', {}, 'Từ khoá nhận ra app ', h('span', { class: 'hint', text: '(khi bạn gõ tên con AI có từ này, NuaXospt tự chọn app này)' })), aliases,
@@ -407,9 +410,9 @@ async function detailDialog(p) {
 const METHOD_TEXT = {
   cli: (r) => (r.ok ? `✓ ${r.tool === 'codex' ? 'Codex' : 'Claude Code'} đã tự ghi bàn giao.` : `Chưa tự ghi được: ${r.error || ''}. Đã lưu bản tóm tắt từ lịch sử trên máy thay thế.`),
   desktop: () => 'Đã gửi lời nhắn vào Claude. Đang chờ Claude ghi bàn giao qua cầu nối…',
-  'desktop-reply': () => 'Đã gửi lời nhắn vào ChatGPT. Khi ChatGPT trả lời xong, sao chép câu trả lời và dán vào ô bên dưới.',
+  'desktop-reply': () => 'Đã gửi lời nhắn (đã kiểm tra nằm đúng ô chat). Khi AI trả lời xong, sao chép câu trả lời và dán vào ô bên dưới.',
   'need-permission': () => 'Cần cấp quyền Trợ năng cho NuaXospt để tự gửi lời nhắn (chỉ một lần).',
-  manual: (r) => `Không tự gửi được${r.error ? ` (${r.error})` : ''}. Lời nhắn đã được sao chép, hãy dán (Cmd+V) và gửi.`,
+  manual: (r) => (r.error ? `Chưa gửi: ${r.error}` : 'Không tự gửi được.') + ' Lời nhắn đã được sao chép, có thể dán (Cmd+V) và gửi.',
 };
 
 /** Chờ cầu nối ghi bàn giao (lastHandoffAt đổi). */
@@ -453,19 +456,23 @@ async function handoffNow(p) {
     refresh();
     return;
   }
+  const sendNow = r.uncertain && r.accountId ? h('button', { class: 'small primary', onclick: async () => {
+    const x = await safe(() => R.pressSend({ accountId: r.accountId }));
+    if (x?.ok) toast('Đã gửi');
+    else if (x) toast(`Chưa gửi được: ${x.error || ''}`, true);
+  } }, 'Ô chat đã có nội dung, gửi ngay') : null;
   if (r.method === 'need-permission') extra.replaceChildren(permissionBlock(), promptBox);
   else if (r.method === 'desktop-reply' || !hasBridge(owner)) {
     const paste = h('textarea', { placeholder: 'Dán câu trả lời bàn giao của AI vào đây…' });
-    extra.replaceChildren(promptBox, h('label', {}, 'Câu trả lời của AI'), paste,
+    extra.replaceChildren(sendNow || '', promptBox, h('label', {}, 'Câu trả lời của AI'), paste,
       h('button', { class: 'small primary', onclick: async () => {
         const ok = await safe(() => R.pasteHandoff({ id: p.id, text: paste.value, agent: owner?.name || 'AI' }), 'Đã lưu bàn giao');
         if (ok) closeModal();
       } }, 'Lưu bàn giao'));
-  } else extra.replaceChildren(copyBox(r.prompt),
+  } else extra.replaceChildren(sendNow || '', copyBox(r.prompt),
     owner?.app ? h('button', { class: 'small', onclick: () => R.openAiApp(owner.id) }, `Mở ${owner.app}`) : null);
 }
 
-/** Dòng trên thẻ: chat làm tiếp đã gửi vào tài khoản nào, lúc nào, AI đã đọc dự án chưa. */
 /** Ô chữ có nút "Sao chép" một chạm (lời nhắn, lệnh Terminal...). */
 function copyBox(text) {
   const pre = h('pre', { class: 'prompt', text: text || '' });
@@ -489,38 +496,62 @@ function resumeLine(p) {
 }
 
 /** Người dùng tự mở đúng chỗ trong Claude/ChatGPT, rồi NuaXospt dán và gửi vào cuộc trò chuyện đang mở. */
-function resumeSendDialog(p, to, prompt, title) {
+function resumeSendDialog(p, to, prompt, title, initial = null) {
   const app = to.app || kindLabel(to.kind);
   const bridge = hasBridge(to);
-  const status = h('p', { class: 'auto-status hidden' });
+  const status = h('div', { class: 'auto-status hidden' });
+  const sendBtn = h('button', { class: 'primary' }, `Gửi vào ${app}`);
+  const showResult = (r) => {
+    status.classList.remove('hidden');
+    if (r.needPermission) {
+      status.replaceChildren(h('p', { text: 'Cần quyền Trợ năng cho NuaXospt (Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng). Lời nhắn đã được sao chép sẵn, bạn có thể dán tay (Cmd+V).' }),
+        h('button', { class: 'small', onclick: () => R.openAccessibility() }, 'Mở cài đặt Trợ năng'));
+      return;
+    }
+    status.replaceChildren(
+      h('p', { text: r.error || 'Chưa gửi được.' }),
+      h('p', { class: 'muted small-text', text: 'Lời nhắn vẫn nằm sẵn trong bộ nhớ tạm (hoặc bấm 📋 Sao chép bên trên) để dán tay bằng Cmd+V.' }),
+      r.uncertain ? h('button', { class: 'small primary', onclick: async () => {
+        const x = await safe(() => R.pressSend({ accountId: to.id, projectId: p.id }));
+        if (x?.ok) {
+          toast(`Đã gửi vào ${app}`);
+          closeModal();
+          refresh();
+        } else if (x) toast(`Chưa gửi được: ${x.error || ''}`, true);
+      } }, 'Ô chat đã có nội dung, gửi ngay') : null);
+    sendBtn.textContent = 'Dán lại';
+  };
+  sendBtn.addEventListener('click', async () => {
+    sendBtn.disabled = true;
+    sendBtn.textContent = 'Đang dán và kiểm tra…';
+    const r = await safe(() => R.sendResume(p.id));
+    sendBtn.disabled = false;
+    sendBtn.textContent = `Gửi vào ${app}`;
+    if (!r) return;
+    if (r.ok) {
+      toast(`Đã kiểm tra và gửi vào ${app}`);
+      closeModal();
+      refresh();
+    } else showResult(r);
+  });
   openModal(title, [
     h('p', {}, `Dự án "${p.name}" đang thuộc ${to.name}. NuaXospt đã mở ${app}.`),
     h('div', { class: 'steps' },
       h('div', { class: 'step' }, h('h3', { text: `Trong ${app}: mở đúng chỗ làm tiếp` }),
         h('p', { text: to.kind === 'claude-desktop'
           ? 'Muốn chat thường: ở thanh bên trái bấm "New chat" khi KHÔNG đang ở trong Project nào (bấm logo Claude để về trang chủ trước). Muốn làm trong một Project: mở đúng Project đó rồi bấm chat mới. Kiểm tra đã đăng nhập ' + to.name + '.'
-          : 'Bấm chat mới ở đúng chỗ bạn muốn (ngoài hoặc trong đúng Project), kiểm tra đã đăng nhập ' + to.name + '.' })),
+          : `Bấm chat mới ở đúng chỗ bạn muốn, kiểm tra đã đăng nhập ${to.name}. Nếu ô chat đang trích dẫn một câu trả lời cũ (khung xám có mũi tên ↪), bấm dấu X để bỏ trích dẫn.` })),
       h('div', { class: 'step' }, h('h3', { text: `Bấm "Gửi vào ${app}"` }),
-        h('p', { text: bridge
-          ? `NuaXospt sẽ dán và gửi vào ô chat đang mở. Chat mới bắt đầu bằng "[NuaXospt] Tiếp tục dự án ${p.name}" nên dễ nhận ra.`
-          : `NuaXospt sẽ dán và gửi toàn bộ ngữ cảnh (kèm nội dung các file chữ) vào ô chat đang mở. ${app} sẽ tóm tắt rồi làm tiếp ngay, không cần bạn tải file lên.` }))),
+        h('p', { text: (bridge
+          ? `NuaXospt dán lời nhắn vào ô chat, kiểm tra chữ đã nằm đúng trong ô chat rồi mới gửi. Chat mới bắt đầu bằng "[NuaXospt] Tiếp tục dự án ${p.name}".`
+          : `NuaXospt dán toàn bộ ngữ cảnh (kèm nội dung các file chữ) vào ô chat, kiểm tra rồi mới gửi. ${app} sẽ tóm tắt rồi làm tiếp ngay, không cần bạn tải file lên.`) })) ),
     copyBox(prompt),
     status,
   ], [
     h('button', { onclick: closeModal }, 'Để tôi tự dán'),
-    h('button', { class: 'primary', onclick: async () => {
-      const r = await safe(() => R.sendResume(p.id));
-      if (!r) return;
-      if (r.ok) {
-        toast(`Đã gửi vào ${app}`);
-        closeModal();
-        refresh();
-      } else {
-        status.classList.remove('hidden');
-        status.textContent = r.needPermission ? 'Cần quyền Trợ năng cho NuaXospt (Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng). Lời nhắn đã được sao chép, bạn có thể dán tay.' : `Chưa gửi được: ${r.error || ''}. Lời nhắn đã được sao chép, bạn có thể dán tay.`;
-      }
-    } }, `Gửi vào ${app}`),
+    sendBtn,
   ]);
+  if (initial) showResult(initial);
 }
 
 async function copyResume(p) {
@@ -580,7 +611,7 @@ async function finishMove(p) {
   if (!hasBridge(r.to)) R.openFiles(p.id);
   moveAuto = null;
   await refresh();
-  if (r.canSend) return resumeSendDialog(p, r.to, r.prompt, 'Đã chuyển xong');
+  if (r.canSend) return resumeSendDialog(p, r.to, r.prompt, 'Đã chuyển xong', r.sendError ? { error: r.sendError, uncertain: r.uncertain } : null);
   openModal('Đã chuyển xong', [
     h('p', {}, r.autoSent
       ? `Dự án đã thuộc ${r.to ? r.to.name : '?'}. NuaXospt đã mở chat mới và gửi lời nhắn "làm tiếp". Hãy chắc là bạn đã đăng nhập đúng tài khoản ${r.to ? r.to.name : ''}. Nếu chat mới nằm nhầm trong một Project của Claude, vào Cài đặt chọn "Để tôi mở đúng chỗ rồi bấm Gửi".`

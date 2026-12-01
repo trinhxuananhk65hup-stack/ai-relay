@@ -126,7 +126,7 @@ export function appNameFor(account) {
   return p ? p.appName || p.label : null;
 }
 
-const KEY_CODES = { enter: 36, return: 36, tab: 48, space: 49 };
+const KEY_CODES = { enter: 36, return: 36, tab: 48, space: 49, escape: 53, esc: 53 };
 const MODS = { cmd: 'command down', shift: 'shift down', alt: 'option down', option: 'option down', ctrl: 'control down' };
 
 /** 'cmd+shift+o' -> keystroke "o" using {command down, shift down}; 'enter' -> key code 36 */
@@ -141,11 +141,32 @@ export function keyToAppleScript(key) {
   return `keystroke "${main}"${using}`;
 }
 
+const PROBE = 'NUAXOSPT-KIEM-TRA-O-CHAT';
+
+/** Đưa con trỏ vào ô nhập chat bằng Trợ năng: tìm ô chữ (AXTextArea/AXTextField) cuối cùng trong cửa sổ. */
+const AX_FOCUS = [
+  'try',
+  '  with timeout of 15 seconds',
+  '    set tf to missing value',
+  '    repeat with e in (entire contents of front window)',
+  '      try',
+  '        if role of e is in {"AXTextArea", "AXTextField"} then set tf to e',
+  '      end try',
+  '    end repeat',
+  '    if tf is not missing value then set focused of tf to true',
+  '  end timeout',
+  'end try',
+  'delay 0.4',
+];
+
 /**
- * AppleScript: mở app (hoặc trang web), (tuỳ chọn) mở chat mới, dán nội dung đang có trong bộ nhớ tạm, gửi.
- * target: tên app (chuỗi) hoặc hồ sơ { appName, url, newChatKey, sendKey, openDelay }.
+ * AppleScript: mở app (hoặc trang web), (tuỳ chọn) mở chat mới, đưa con trỏ vào ô chat, dán nội dung trong bộ nhớ tạm.
+ * - send: gửi luôn (không kiểm tra).
+ * - probe: sau khi dán, chọn hết ô chat và sao chép để NuaXospt kiểm tra chữ đã vào đúng ô chưa (chưa gửi).
+ * - axFocus: tìm ô chat bằng Trợ năng trước khi dán.
+ * target: tên app (chuỗi) hoặc hồ sơ { appName, url, newChatKey, sendKey, focusKey, openDelay }.
  */
-export function buildPasteScript(target, { newChat = false, send = true } = {}) {
+export function buildPasteScript(target, { newChat = false, send = true, probe = false, axFocus = false } = {}) {
   const prof = typeof target === 'string' ? { appName: target, newChatKey: 'cmd+n', sendKey: 'enter', openDelay: 1.2 } : target;
   const delay = Number.isFinite(Number(prof.openDelay)) ? Number(prof.openDelay) : 1.2;
   const lines = [];
@@ -158,40 +179,123 @@ export function buildPasteScript(target, { newChat = false, send = true } = {}) 
     lines.push(`open location "${prof.url}"`, `delay ${Math.max(delay, 2.5)}`, 'tell application "System Events"');
   }
   if (newChat && prof.appName && prof.newChatKey) lines.push(indent + keyToAppleScript(prof.newChatKey), indent + 'delay 1.5');
-  lines.push(indent + 'keystroke "v" using command down', indent + 'delay 0.6');
-  if (send) lines.push(indent + keyToAppleScript(prof.sendKey || 'enter'));
+  if (prof.focusKey) lines.push(indent + keyToAppleScript(prof.focusKey), indent + 'delay 0.4');
+  if (axFocus && prof.appName) lines.push(...AX_FOCUS.map((l) => indent + l));
+  lines.push(indent + 'keystroke "v" using command down', indent + 'delay 0.8');
+  if (probe) {
+    lines.push(
+      indent + `set the clipboard to "${PROBE}"`,
+      indent + 'keystroke "a" using command down',
+      indent + 'delay 0.3',
+      indent + 'keystroke "c" using command down',
+      indent + 'delay 0.4',
+      indent + 'key code 124', // mũi tên phải: bỏ chọn, con trỏ về cuối
+    );
+  } else if (send) lines.push(indent + keyToAppleScript(prof.sendKey || 'enter'));
   if (prof.appName) lines.push('  end tell');
   lines.push('end tell');
   return lines.join('\n');
 }
 
-/** Gửi lời nhắn (đã nằm trong bộ nhớ tạm) vào app AI của tài khoản trên Mac. */
-export function pasteIntoApp(target, { newChat = false, send = true } = {}) {
-  let prof;
-  try {
-    prof = typeof target === 'string' ? profileFor({ kind: target }) : profileFor(target);
-    if (prof) prof = cleanProfile(prof, {});
-  } catch (e) {
-    return Promise.resolve({ ok: false, error: e.message });
-  }
-  if (!prof) return Promise.resolve({ ok: false, error: 'App AI này chưa có tên app trên Mac hay địa chỉ web để tự gửi. Vào Cài đặt > Ứng dụng AI để điền.' });
-  if (process.platform !== 'darwin') return Promise.resolve({ ok: false, error: 'Chỉ hỗ trợ trên macOS' });
-  return runPaste(prof, { newChat, send }).then((r) => {
-    // Không tìm thấy app trên máy: thử lại bằng bản web (nếu hồ sơ có địa chỉ web).
-    if (!r.ok && !r.needPermission && prof.appName && prof.url && /-1728|-10814|-600|can.t get application|application isn.t running|không tìm thấy/i.test(r.error || '')) {
-      return runPaste({ ...prof, appName: '' }, { newChat, send }).then((w) => (w.ok ? { ...w, via: 'web' } : r));
-    }
-    return r;
-  });
+/** Script chỉ nhấn phím gửi trong app (sau khi đã kiểm tra chữ nằm đúng ô chat). */
+export function buildSendScript(prof) {
+  const k = keyToAppleScript(prof.sendKey || 'enter');
+  if (!prof.appName) return ['tell application "System Events"', `  ${k}`, 'end tell'].join('\n');
+  return [`tell application "${prof.appName}" to activate`, 'delay 0.3', 'tell application "System Events"', `  tell process "${prof.appName}"`, `    ${k}`, '  end tell', 'end tell'].join('\n');
 }
 
-function runPaste(prof, { newChat, send }) {
+const squash = (t) => String(t || '').replace(/\s+/g, '');
+
+/**
+ * So nội dung sao chép từ ô chat với lời nhắn:
+ * 'ok' = đúng chỗ; 'empty' = không chép được gì (ô chat trống, hoặc app biến đoạn dán thành tệp đính kèm); 'wrong' = chữ khác (con trỏ không ở ô chat).
+ */
+export function classifyProbe(copied, expected) {
+  if (copied == null || copied === PROBE || !squash(copied)) return 'empty';
+  const c = squash(copied);
+  const head = squash(expected).slice(0, 200);
+  const tail = squash(expected).slice(-120);
+  return c.includes(head) && c.includes(tail) ? 'ok' : 'wrong';
+}
+
+function osa(script, timeout = 40_000) {
   return new Promise((resolve) => {
-    execFile('osascript', ['-e', buildPasteScript(prof, { newChat, send })], { timeout: 30_000 }, (err, _o, stderr) => {
+    execFile('osascript', ['-e', script], { timeout }, (err, _o, stderr) => {
       if (!err) return resolve({ ok: true });
       const msg = String(stderr || err.message);
       const needPermission = /not allowed|assistive|1002|-1743|-25211|không được phép/i.test(msg);
       resolve({ ok: false, needPermission, error: msg.slice(0, 500) });
     });
   });
+}
+
+const pbpaste = () => new Promise((r) => execFile('pbpaste', [], { maxBuffer: 20 * 1024 * 1024 }, (e, out) => r(e ? null : out)));
+const pbcopy = (text) => new Promise((r) => {
+  const c = execFile('pbcopy', [], () => r());
+  c.stdin.end(text);
+});
+
+const APP_MISSING = /-1728|-10814|-600|can.t get application|application isn.t running|không tìm thấy/i;
+
+/**
+ * Gửi lời nhắn (đã nằm trong bộ nhớ tạm) vào app AI của tài khoản trên Mac.
+ * Khi có `expect` (nội dung lời nhắn): dán, kiểm tra chữ đã nằm trong ô chat, rồi mới gửi.
+ * Kết quả: { ok } hoặc { ok:false, uncertain|wrongPlace|needPermission, error }.
+ */
+export async function pasteIntoApp(target, { newChat = false, send = true, expect = null } = {}) {
+  let prof;
+  try {
+    prof = typeof target === 'string' ? profileFor({ kind: target }) : profileFor(target);
+    if (prof) prof = cleanProfile(prof, {});
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+  if (!prof) return { ok: false, error: 'App AI này chưa có tên app trên Mac hay địa chỉ web để tự gửi. Vào Cài đặt > Ứng dụng AI để điền.' };
+  if (process.platform !== 'darwin') return { ok: false, error: 'Chỉ hỗ trợ trên macOS' };
+
+  const attempt = async (p, axFocus, first) => {
+    if (!expect) return osa(buildPasteScript(p, { newChat: newChat && first, send }));
+    const r = await osa(buildPasteScript(p, { newChat: newChat && first, probe: true, axFocus }));
+    const copied = r.ok ? await pbpaste() : null;
+    await pbcopy(expect); // trả lại lời nhắn vào bộ nhớ tạm để người dùng dán tay được
+    if (!r.ok) return r;
+    const v = classifyProbe(copied, expect);
+    if (v === 'ok') {
+      if (!send) return { ok: true, verified: true };
+      const s = await osa(buildSendScript(p));
+      return s.ok ? { ok: true, verified: true } : s;
+    }
+    return { ok: false, verdict: v };
+  };
+
+  let p = prof;
+  let r = await attempt(p, false, true);
+  if (!r.ok && !r.needPermission && !r.verdict && p.appName && p.url && APP_MISSING.test(r.error || '')) {
+    p = { ...prof, appName: '' }; // không có app trên máy: dùng bản web
+    r = await attempt(p, false, true);
+    if (r.ok) r.via = 'web';
+  }
+  // Chữ vào nhầm chỗ (hoặc ô chat vẫn trống với lời nhắn ngắn): tìm ô chat bằng Trợ năng rồi thử lại một lần.
+  const short = expect && expect.length < 3000;
+  if (r.verdict === 'wrong' || (r.verdict === 'empty' && short)) {
+    if (p.appName) r = await attempt(p, true, false);
+  }
+  if (r.verdict === 'wrong') {
+    return { ok: false, wrongPlace: true, error: `Không đưa được con trỏ vào ô chat của ${p.label}, nên chưa gửi. Bấm vào ô chat trong ${p.label} rồi bấm "Dán lại", hoặc dán tay (Cmd+V) và gửi.` };
+  }
+  if (r.verdict === 'empty') {
+    return {
+      ok: false, uncertain: true,
+      error: `Đã dán vào ${p.label} nhưng không kiểm tra được nội dung đã nằm trong ô chat chưa (có app biến đoạn dán dài thành tệp đính kèm), nên chưa gửi. Nhìn vào ${p.label}: nếu ô chat đã có nội dung thì bấm "Gửi ngay"; nếu trống thì bấm vào ô chat rồi bấm "Dán lại".`,
+    };
+  }
+  return r;
+}
+
+/** Chỉ nhấn phím gửi trong app của tài khoản (người dùng đã thấy nội dung nằm trong ô chat). */
+export async function pressSend(target) {
+  const prof = typeof target === 'string' ? profileFor({ kind: target }) : profileFor(target);
+  if (!prof) return { ok: false, error: 'Không có app để gửi.' };
+  if (process.platform !== 'darwin') return { ok: false, error: 'Chỉ hỗ trợ trên macOS' };
+  return osa(buildSendScript(cleanProfile(prof, {})));
 }

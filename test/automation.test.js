@@ -130,3 +130,19 @@ test('hồ sơ app: phím tắt, web không có app, sửa/thêm/xoá app', asyn
   store.removeAccount(acc.id);
   assert.equal(store.resetApp('kimi'), null);
 });
+
+test('kiểm tra chữ đã vào ô chat trước khi gửi', () => {
+  const prompt = '[NuaXospt] Bạn tiếp nhận dự án X.\n' + 'nội dung '.repeat(100) + '\nHẾT';
+  assert.equal(auto.classifyProbe(prompt.replace(/\n/g, '\n\n'), prompt), 'ok');
+  assert.equal(auto.classifyProbe('NUAXOSPT-KIEM-TRA-O-CHAT', prompt), 'empty');
+  assert.equal(auto.classifyProbe('', prompt), 'empty');
+  assert.equal(auto.classifyProbe('Vì tôi không đọc/ghi trực tiếp file trên Mac...', prompt), 'wrong');
+  const sc = auto.buildPasteScript(store.getAppProfile('gemini'), { probe: true, axFocus: true });
+  assert.match(sc, /set the clipboard to "NUAXOSPT-KIEM-TRA-O-CHAT"/);
+  assert.match(sc, /keystroke "a" using command down/);
+  assert.match(sc, /AXTextArea/);
+  assert.doesNotMatch(sc, /key code 36/, 'chưa gửi khi đang kiểm tra');
+  assert.match(auto.buildSendScript(store.getAppProfile('gemini')), /tell process "Gemini"[\s\S]*key code 36/);
+  const withFocus = auto.buildPasteScript({ appName: 'X', label: 'X', focusKey: 'escape', sendKey: 'enter' }, { probe: true });
+  assert.match(withFocus, /key code 53/);
+});

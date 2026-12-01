@@ -127,7 +127,7 @@ export function saveApp(id, data) {
   const all = mergeApps(cfg.apps);
   const base = id && all[id] ? all[id] : BUILTIN_APPS.other;
   const clean = cleanProfile(data, base);
-  const keep = ['label', 'appName', 'url', 'newChatKey', 'sendKey', 'openDelay', 'aliases', 'limitHint'];
+  const keep = ['label', 'appName', 'url', 'newChatKey', 'sendKey', 'focusKey', 'openDelay', 'aliases', 'limitHint'];
   const stored = Object.fromEntries(keep.map((k) => [k, clean[k]]));
   if (!id) {
     const b = slugify(clean.label);

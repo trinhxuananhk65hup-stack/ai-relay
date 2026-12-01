@@ -9,6 +9,7 @@
  * - bridge: 'mcp' (đọc/ghi bộ nhớ dự án qua cầu nối), 'cli' (Claude Code/Codex chạy bằng lệnh) hoặc 'none'
  * - newChatKey: phím mở chat mới, ví dụ 'cmd+n' ('' nếu không có)
  * - sendKey: phím gửi: 'enter' hoặc 'cmd+enter'
+ * - focusKey: phím đưa con trỏ vào ô chat trước khi dán (không bắt buộc, ví dụ 'escape')
  * - openDelay: số giây chờ app mở trước khi dán
  * - aliases: từ khoá để tự nhận ra con AI theo tên người dùng gõ
  * - limitHint: dấu hiệu sắp hết lượt (chỉ để nhắc người dùng)
@@ -71,7 +72,7 @@ export const BUILTIN_APPS = {
   },
 };
 
-const KEY_RE = /^((cmd|shift|alt|option|ctrl)\+)*([a-z0-9]|enter|return|tab|space|[,./;=-])$/;
+const KEY_RE = /^((cmd|shift|alt|option|ctrl)\+)*([a-z0-9]|enter|return|tab|space|escape|esc|[,./;=-])$/;
 const APP_NAME_RE = /^[\p{L}\p{N} ._()&+-]{1,60}$/u;
 
 export function normalizeKey(k) {
@@ -94,6 +95,8 @@ export function cleanProfile(raw, base = {}) {
   p.bridge = ['mcp', 'cli', 'none'].includes(p.bridge) ? p.bridge : 'none';
   p.newChatKey = normalizeKey(p.newChatKey);
   p.sendKey = normalizeKey(p.sendKey || 'enter');
+  p.focusKey = normalizeKey(p.focusKey || '');
+  if (!validKey(p.focusKey)) throw new Error(`Phím đưa con trỏ vào ô chat không hợp lệ: ${raw.focusKey}`);
   if (!validKey(p.newChatKey)) throw new Error(`Phím mở chat mới không hợp lệ: ${raw.newChatKey}. Ví dụ đúng: cmd+n, cmd+shift+o`);
   if (!validKey(p.sendKey)) throw new Error(`Phím gửi không hợp lệ: ${raw.sendKey}. Ví dụ đúng: enter, cmd+enter`);
   const d = Number(p.openDelay);
