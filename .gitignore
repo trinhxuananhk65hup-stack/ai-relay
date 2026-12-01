@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+*.log
+.DS_Store
+# Không bao giờ commit dữ liệu người dùng hay thông tin đăng nhập
+.env
+*.env
+AI-Relay/
+test/.tmp/

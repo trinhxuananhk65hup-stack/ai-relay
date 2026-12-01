@@ -1,0 +1,210 @@
+// Soạn lời nhắn bàn giao / tiếp tục và gói ngữ cảnh cho AI kế tiếp.
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ACCOUNT_KINDS,
+  getAccount,
+  getProject,
+  listProjects,
+  listProjectFiles,
+  projectPaths,
+  readProjectDocs,
+  snapshotProject,
+  tailLines,
+  appendLog,
+  loadConfig,
+  saveConfig,
+  today,
+  ensureDir,
+} from './store.js';
+import { latestSessionsFor, sessionToMarkdown } from './sessions.js';
+
+export const HANDOFF_TEMPLATE = `# Bàn giao: <tên dự án>
+
+## Mục tiêu
+## Đã xong
+## Đang làm dở
+## Bước tiếp theo
+## Đã thử nhưng không được
+## Quyết định quan trọng
+## File quan trọng
+## Ghi chú`;
+
+const supportsMcp = (acc) => !!(acc && ACCOUNT_KINDS[acc.kind]?.mcp);
+
+/** Lời nhắn dán vào AI hiện tại (tài khoản A) để nó viết bàn giao. */
+export function handoffRequestPrompt(projectId, account) {
+  const p = getProject(projectId);
+  if (supportsMcp(account)) {
+    return [
+      `Tôi sắp chuyển dự án "${p.name}" sang một tài khoản AI khác. Hãy dùng công cụ ai-relay, gọi write_handoff cho dự án "${p.id}".`,
+      'Viết đầy đủ để người tiếp nhận làm tiếp được ngay mà không cần đọc lại cuộc trò chuyện này:',
+      '- mục tiêu; những gì đã xong; việc đang làm dở (ghi rõ đang ở bước nào, file nào);',
+      '- các bước tiếp theo theo thứ tự; những cách đã thử nhưng không được và lý do;',
+      '- các quyết định đã chốt; các file quan trọng (đường dẫn đầy đủ).',
+      'Nếu có nội dung quan trọng chưa nằm trong file nào (kịch bản, prompt, đoạn code), hãy lưu bằng save_file trước.',
+      'Ghi xong chỉ cần trả lời "Đã bàn giao".',
+    ].join('\n');
+  }
+  return [
+    `Tôi sắp chuyển dự án "${p.name}" sang một AI khác. Hãy viết bản bàn giao đầy đủ để người tiếp nhận làm tiếp được ngay mà không cần đọc lại cuộc trò chuyện này.`,
+    'Trả lời DUY NHẤT một khối Markdown theo đúng mẫu dưới đây, dùng gạch đầu dòng, ghi cụ thể (tên file, thông số, nội dung đã chốt):',
+    '',
+    HANDOFF_TEMPLATE.replace('<tên dự án>', p.name),
+    '',
+    'Nếu có kịch bản, prompt hoặc đoạn code đã chốt, chép nguyên văn vào mục Ghi chú.',
+  ].join('\n');
+}
+
+/** Ngữ cảnh đầy đủ (dạng chữ) để dán vào AI không có cầu nối MCP, ví dụ ChatGPT. */
+export function buildContextText(projectId, { logLines = 15 } = {}) {
+  const p = getProject(projectId);
+  const docs = readProjectDocs(projectId);
+  const files = listProjectFiles(projectId);
+  const parts = [
+    `Bạn tiếp nhận dự án "${p.name}" từ một AI khác. Toàn bộ ngữ cảnh ở dưới.`,
+    'Hãy đọc kỹ, rồi tóm tắt lại hiện trạng và bước tiếp theo trong 5 đến 10 dòng, và CHỜ tôi xác nhận trước khi làm tiếp.',
+    'Không lặp lại những cách đã ghi là "đã thử nhưng không được".',
+    '',
+    '=== PROJECT.md ===',
+    docs.project.trim(),
+    '',
+    '=== STATE.md (bản bàn giao mới nhất) ===',
+    docs.state.trim(),
+    '',
+    '=== DECISIONS.md ===',
+    docs.decisions.trim(),
+    '',
+    '=== Nhật ký gần đây ===',
+    tailLines(docs.log, logLines),
+  ];
+  if (docs.autoDigest && isDigestNewer(projectId)) {
+    parts.push('', '=== Tóm tắt tự động từ phiên làm việc gần nhất (mới hơn bản bàn giao) ===', docs.autoDigest.slice(0, 12000));
+  }
+  if (files.length) {
+    parts.push('', `=== File đính kèm (tôi sẽ tải lên): ${files.length} file ===`, ...files.map((f) => `- ${f.path}`));
+  }
+  if (p.workdir) parts.push('', `Thư mục làm việc trên máy: ${p.workdir}`);
+  return parts.join('\n');
+}
+
+/** Lời nhắn đầu tiên gửi cho AI ở tài khoản B. */
+export function resumePrompt(projectId, account) {
+  const p = getProject(projectId);
+  if (supportsMcp(account)) {
+    return [
+      `Tiếp tục dự án "${p.name}". Dùng công cụ ai-relay: gọi get_project_context cho dự án "${p.id}".`,
+      'Đọc kỹ, tóm tắt lại hiện trạng và bước tiếp theo trong 5 đến 10 dòng, rồi chờ tôi xác nhận trước khi làm tiếp.',
+      p.workdir ? `Thư mục làm việc: ${p.workdir}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+  return buildContextText(projectId);
+}
+
+function mtime(f) {
+  try {
+    return fs.statSync(f).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+export function isDigestNewer(projectId) {
+  const pp = projectPaths(projectId);
+  return mtime(pp.autoDigest) > mtime(pp.state);
+}
+
+/**
+ * Dựng bản tóm tắt tự động từ phiên Claude Code / Codex trên máy (không gọi AI, 0 token).
+ * Dùng khi AI bị cắt đột ngột trước khi kịp bàn giao.
+ */
+export function buildAutoDigest(projectId) {
+  const p = getProject(projectId);
+  if (!p?.workdir) return null;
+  const sessions = latestSessionsFor(p.workdir);
+  if (!sessions.length) return null;
+  const pp = projectPaths(projectId);
+  ensureDir(pp.transcripts);
+  const newest = sessions[0];
+  const md = sessionToMarkdown(newest, { lastN: 30, perMessage: 1500 });
+  fs.writeFileSync(
+    pp.autoDigest,
+    `<!-- Tạo tự động từ ${newest.file} lúc ${new Date().toISOString()} -->\n` + md,
+  );
+  for (const s of sessions.slice(0, 2)) {
+    const name = `${today(new Date(s.mtimeMs))}-${s.tool}-${String(s.sessionId).slice(0, 8)}.md`;
+    fs.writeFileSync(path.join(pp.transcripts, name), sessionToMarkdown(s, { lastN: 200, perMessage: 4000 }));
+  }
+  return pp.autoDigest;
+}
+
+/** Gói ngữ cảnh trả cho AI qua MCP (get_project_context). */
+export function projectContextForAgent(projectId, { includeDigest = true, logLines = 15 } = {}) {
+  const p = getProject(projectId);
+  const docs = readProjectDocs(projectId);
+  const owner = getAccount(p.ownerAccountId);
+  const files = listProjectFiles(projectId);
+  const out = [
+    `# Ngữ cảnh dự án "${p.name}" (id: ${p.id})`,
+    '',
+    `Tài khoản đang phụ trách: ${owner ? owner.name : 'chưa gán'}. Bàn giao gần nhất: ${p.lastHandoffAt || 'chưa có'}.`,
+    `Thư mục bộ nhớ: ${p.dir}`,
+    p.workdir ? `Thư mục làm việc: ${p.workdir}` : '',
+    '',
+    '## PROJECT.md',
+    docs.project.trim(),
+    '',
+    '## STATE.md (bàn giao mới nhất)',
+    docs.state.trim(),
+    '',
+    '## DECISIONS.md',
+    docs.decisions.trim(),
+    '',
+    '## Nhật ký gần đây',
+    tailLines(docs.log, logLines),
+  ];
+  if (includeDigest && docs.autoDigest && isDigestNewer(projectId)) {
+    out.push('', '## Tóm tắt tự động từ phiên gần nhất (mới hơn STATE.md)', docs.autoDigest.slice(0, 15000));
+  }
+  out.push(
+    '',
+    '## File của dự án',
+    files.length ? files.map((f) => `- files/${f.path} (${f.size} byte)`).join('\n') : '(chưa có)',
+    '',
+    'Hướng dẫn: tóm tắt hiện trạng cho người dùng và chờ xác nhận trước khi làm tiếp. Không lặp lại các cách đã thử thất bại.',
+    'Chỉ gọi write_handoff khi người dùng yêu cầu bàn giao hoặc khi bạn thấy cảnh báo sắp hết lượt dùng.',
+  );
+  return out.filter((x) => x !== '').join('\n');
+}
+
+// ---------- Việc chạy hằng ngày ----------
+
+export function isDailyDue(cfg = loadConfig(), at = new Date()) {
+  const [h, m] = String(cfg.dailyTime || '21:00').split(':').map(Number);
+  const due = new Date(at);
+  due.setHours(h, m, 0, 0);
+  return at >= due && cfg.lastDailyRun !== today(at);
+}
+
+/** Chụp lại mọi dự án + dựng tóm tắt tự động. Không gọi AI. */
+export function runDaily({ force = false, at = new Date() } = {}) {
+  const cfg = loadConfig();
+  if (!force && !isDailyDue(cfg, at)) return { ran: false };
+  const results = [];
+  for (const p of listProjects()) {
+    let digest = null;
+    try {
+      digest = buildAutoDigest(p.id);
+    } catch (e) {
+      digest = `lỗi: ${e.message}`;
+    }
+    const snap = snapshotProject(p.id, { date: today(at) });
+    appendLog(p.id, 'Chụp lại hằng ngày', 'AI Relay');
+    results.push({ id: p.id, snapshot: snap, digest });
+  }
+  cfg.lastDailyRun = today(at);
+  saveConfig(cfg);
+  return { ran: true, results };
+}

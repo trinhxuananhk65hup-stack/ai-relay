@@ -1,0 +1,170 @@
+// Cài cầu nối MCP "ai-relay" vào Claude Desktop, Claude Code và Codex.
+// Luôn sao lưu file cấu hình trước khi sửa (đuôi .bak-ai-relay).
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { userHome } from './paths.js';
+
+export const SERVER_NAME = 'ai-relay';
+
+export function claudeDesktopConfigPath() {
+  const home = userHome();
+  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json');
+  return path.join(home, '.config', 'Claude', 'claude_desktop_config.json');
+}
+export const claudeCodeConfigPath = () => path.join(userHome(), '.claude.json');
+export const codexConfigPath = () => path.join(userHome(), '.codex', 'config.toml');
+
+function backup(file) {
+  if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak-ai-relay`);
+}
+
+function readJson(file) {
+  if (!fs.existsSync(file)) return {};
+  const raw = fs.readFileSync(file, 'utf8').trim();
+  if (!raw) return {};
+  return JSON.parse(raw); // ném lỗi nếu file hỏng: không ghi đè lên file người dùng
+}
+
+function writeJsonSafe(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  backup(file);
+  const tmp = `${file}.tmp-ai-relay`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
+  fs.renameSync(tmp, file);
+}
+
+/** launch = { command, args, env } */
+function jsonEntry(launch) {
+  const e = { command: launch.command, args: launch.args || [] };
+  if (launch.env && Object.keys(launch.env).length) e.env = launch.env;
+  return e;
+}
+
+// ---------- Claude Desktop ----------
+
+export function installClaudeDesktop(launch) {
+  const file = claudeDesktopConfigPath();
+  const cfg = readJson(file);
+  cfg.mcpServers = cfg.mcpServers || {};
+  cfg.mcpServers[SERVER_NAME] = jsonEntry(launch);
+  writeJsonSafe(file, cfg);
+  return { file, note: 'Thoát hẳn Claude Desktop (Cmd+Q) rồi mở lại để nhận cầu nối.' };
+}
+
+export function claudeDesktopInstalled() {
+  try {
+    return !!readJson(claudeDesktopConfigPath()).mcpServers?.[SERVER_NAME];
+  } catch {
+    return false;
+  }
+}
+
+// ---------- Claude Code ----------
+
+function findClaudeCli() {
+  const candidates = ['claude', path.join(userHome(), '.claude', 'local', 'claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'];
+  for (const c of candidates) {
+    try {
+      execFileSync(c, ['--version'], { stdio: 'ignore', timeout: 5000 });
+      return c;
+    } catch {
+      /* thử cái tiếp */
+    }
+  }
+  return null;
+}
+
+export function installClaudeCode(launch, { useCli = true } = {}) {
+  const cli = useCli ? findClaudeCli() : null;
+  if (cli) {
+    try {
+      execFileSync(cli, ['mcp', 'remove', '--scope', 'user', SERVER_NAME], { stdio: 'ignore', timeout: 15000 });
+    } catch {
+      /* chưa có thì thôi */
+    }
+    execFileSync(cli, ['mcp', 'add-json', '--scope', 'user', SERVER_NAME, JSON.stringify({ type: 'stdio', ...jsonEntry(launch) })], {
+      stdio: 'pipe',
+      timeout: 15000,
+    });
+    return { file: claudeCodeConfigPath(), via: 'claude mcp add-json' };
+  }
+  const file = claudeCodeConfigPath();
+  const cfg = readJson(file);
+  cfg.mcpServers = cfg.mcpServers || {};
+  cfg.mcpServers[SERVER_NAME] = { type: 'stdio', ...jsonEntry(launch) };
+  writeJsonSafe(file, cfg);
+  return { file, via: 'sửa file', note: 'Mở phiên Claude Code mới để nhận cầu nối.' };
+}
+
+export function claudeCodeInstalled() {
+  try {
+    return !!readJson(claudeCodeConfigPath()).mcpServers?.[SERVER_NAME];
+  } catch {
+    return false;
+  }
+}
+
+// ---------- Codex (TOML) ----------
+
+const tomlStr = (s) => JSON.stringify(String(s)); // chuỗi JSON hợp lệ cũng là chuỗi TOML cơ bản
+
+export function codexBlock(launch) {
+  const lines = [
+    `[mcp_servers.${SERVER_NAME}]`,
+    `command = ${tomlStr(launch.command)}`,
+    `args = [${(launch.args || []).map(tomlStr).join(', ')}]`,
+  ];
+  if (launch.env && Object.keys(launch.env).length) {
+    lines.push(`env = { ${Object.entries(launch.env).map(([k, v]) => `${JSON.stringify(k)} = ${tomlStr(v)}`).join(', ')} }`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+/** Xoá bảng [mcp_servers.ai-relay] (và bảng con) cũ khỏi nội dung TOML. */
+export function stripCodexBlock(toml) {
+  const lines = toml.split('\n');
+  const out = [];
+  let skipping = false;
+  const header = new RegExp(`^\\s*\\[mcp_servers\\.("?)${SERVER_NAME.replace('-', '\\-')}\\1(\\.[^\\]]+)?\\]\\s*$`);
+  for (const line of lines) {
+    if (/^\s*\[/.test(line)) skipping = header.test(line);
+    if (!skipping) out.push(line);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+export function installCodex(launch) {
+  const file = codexConfigPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  backup(file);
+  let next = stripCodexBlock(old).trimEnd();
+  next = (next ? next + '\n\n' : '') + codexBlock(launch);
+  fs.writeFileSync(file, next);
+  return { file, note: 'Mở phiên Codex mới để nhận cầu nối.' };
+}
+
+export function codexInstalled() {
+  try {
+    return new RegExp(`^\\s*\\[mcp_servers\\."?${SERVER_NAME}"?\\]`, 'm').test(fs.readFileSync(codexConfigPath(), 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+export function integrationStatus() {
+  return {
+    'claude-desktop': { installed: claudeDesktopInstalled(), file: claudeDesktopConfigPath() },
+    'claude-code': { installed: claudeCodeInstalled(), file: claudeCodeConfigPath() },
+    codex: { installed: codexInstalled(), file: codexConfigPath() },
+  };
+}
+
+export function install(kind, launch) {
+  if (kind === 'claude-desktop') return installClaudeDesktop(launch);
+  if (kind === 'claude-code') return installClaudeCode(launch);
+  if (kind === 'codex') return installCodex(launch);
+  throw new Error(`Chưa hỗ trợ cài cầu nối cho ${kind}`);
+}

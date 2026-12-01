@@ -1,0 +1,444 @@
+/* Giao diện AI Relay. Không dùng thư viện ngoài. */
+'use strict';
+
+const R = window.relay;
+let S = null; // trạng thái mới nhất
+let moveWatch = null; // dự án đang trong hộp thoại chuyển
+let moveKey = '';
+
+// ---------- tiện ích ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return el;
+}
+const $ = (s) => document.querySelector(s);
+
+function toast(msg, isError = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast' + (isError ? ' error' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.add('hidden'), isError ? 6000 : 2600);
+}
+async function safe(fn, okMsg) {
+  try {
+    const r = await fn();
+    if (okMsg) toast(okMsg);
+    return r;
+  } catch (e) {
+    toast(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), true);
+    return undefined;
+  }
+}
+function ago(iso) {
+  if (!iso) return 'chưa có';
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (m < 1) return 'vừa xong';
+  if (m < 60) return `${m} phút trước`;
+  const hr = Math.round(m / 60);
+  if (hr < 24) return `${hr} giờ trước`;
+  return `${Math.round(hr / 24)} ngày trước`;
+}
+const acc = (id) => S.accounts.find((a) => a.id === id) || null;
+const kindLabel = (k) => S.kinds[k]?.label || k;
+const hasBridge = (a) => !!(a && S.kinds[a.kind]?.mcp);
+
+// ---------- hộp thoại ----------
+const modal = $('#modal');
+function openModal(title, body, foot = []) {
+  const box = $('#modal-body');
+  box.replaceChildren(
+    h('div', { class: 'm-head' }, h('h2', { text: title }), h('button', { class: 'link', onclick: closeModal, 'aria-label': 'Đóng' }, '✕')),
+    h('div', { class: 'm-body' }, body),
+    foot.length ? h('div', { class: 'm-foot' }, foot) : null,
+  );
+  if (!modal.open) modal.showModal();
+}
+function closeModal() {
+  moveWatch = null;
+  moveKey = '';
+  if (modal.open) modal.close();
+  refresh();
+}
+modal.addEventListener('close', () => {
+  moveWatch = null;
+  moveKey = '';
+});
+
+// ---------- dữ liệu ----------
+async function refresh() {
+  const s = await safe(() => R.state());
+  if (!s) return;
+  S = s;
+  render();
+  if (moveWatch) {
+    const p = S.projects.find((x) => x.id === moveWatch);
+    const key = p ? `${p.id}|${p.pendingHandoff?.writtenAt || ''}|${p.pendingHandoff ? 1 : 0}` : '';
+    // Chỉ vẽ lại hộp thoại khi trạng thái bàn giao đổi, để không xoá chữ người dùng đang dán.
+    if (key !== moveKey || !modal.open) {
+      moveKey = key;
+      renderMove(moveWatch);
+    }
+  }
+}
+R.onChanged(refresh);
+
+// ---------- vẽ bảng ----------
+function render() {
+  renderBanners();
+  const board = $('#board');
+  const noData = !S.accounts.length && !S.projects.length;
+  $('#empty').classList.toggle('hidden', !noData);
+  board.classList.toggle('hidden', noData);
+  const cols = S.accounts.map((a) => column(a));
+  const unassigned = S.projects.filter((p) => !p.ownerAccountId || !acc(p.ownerAccountId));
+  if (unassigned.length || !S.accounts.length) cols.push(column(null));
+  board.replaceChildren(...cols);
+}
+
+function renderBanners() {
+  const b = [];
+  const u = S.usage || {};
+  if (S.runningFromDmg) {
+    b.push(h('div', { class: 'banner' }, h('b', { text: 'Bạn đang chạy app từ ổ đĩa cài đặt.' }), ' Hãy kéo AI Relay vào thư mục Applications rồi mở lại, sau đó cài lại cầu nối trong Cài đặt.'));
+  }
+  if (u.codex?.nearLimit) {
+    b.push(h('div', { class: 'banner' }, h('b', { text: `Codex đã dùng ${Math.round(u.codex.maxPercent)}%.` }),
+      ` Nên bàn giao dự án đang làm trước khi bị cắt${u.codex.primary?.resetsAt ? ` (làm mới lúc ${new Date(u.codex.primary.resetsAt).toLocaleString('vi-VN')})` : ''}.`));
+  }
+  if (u.claudeCode?.nearLimit) {
+    b.push(h('div', { class: 'banner' }, h('b', { text: 'Claude Code báo sắp hết lượt.' }), ' Nên bàn giao dự án đang làm trước khi bị cắt.'));
+  }
+  $('#banners').replaceChildren(...b);
+}
+
+function column(a) {
+  const projects = S.projects.filter((p) => (a ? p.ownerAccountId === a.id : !p.ownerAccountId || !acc(p.ownerAccountId)));
+  const meta = [];
+  if (a) {
+    meta.push(h('span', { class: 'badge', text: kindLabel(a.kind) }));
+    if (hasBridge(a)) {
+      const ok = S.integrations[a.kind]?.installed;
+      meta.push(h('span', { class: 'badge ' + (ok ? 'ok' : 'warn'), text: ok ? 'Đã cài cầu nối' : 'Chưa cài cầu nối' }));
+    }
+    if (a.kind === 'codex' && S.usage?.codex) {
+      const pct = Math.round(S.usage.codex.maxPercent);
+      meta.push(h('span', { class: 'badge ' + (S.usage.codex.nearLimit ? 'warn' : ''), text: `Đã dùng ${pct}%` }));
+    }
+  } else meta.push(h('span', { class: 'badge', text: 'Kéo dự án vào cột tài khoản' }));
+
+  const body = h('div', { class: 'col-body' },
+    projects.length ? projects.map(card) : h('div', { class: 'col-empty', text: a ? 'Thả dự án vào đây để chuyển sang tài khoản này' : 'Không có dự án' }));
+
+  const col = h('section', { class: 'column', 'data-account': a ? a.id : '' },
+    h('div', { class: 'col-head' },
+      h('div', { class: 'col-title' },
+        h('h2', { text: a ? a.name : 'Chưa gán tài khoản', title: a?.note || '' }),
+        a ? h('div', { class: 'row' },
+          ['claude-desktop', 'chatgpt', 'codex'].includes(a.kind) ? h('button', { class: 'small', title: 'Mở ứng dụng', onclick: () => R.openAiApp(a.kind) }, 'Mở') : null,
+          h('button', { class: 'small', title: 'Sửa tài khoản', onclick: () => accountDialog(a) }, '✎')) : null),
+      h('div', { class: 'col-meta' }, meta)),
+    body);
+
+  if (a) {
+    col.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      col.classList.add('drop');
+    });
+    col.addEventListener('dragleave', () => col.classList.remove('drop'));
+    col.addEventListener('drop', (e) => {
+      e.preventDefault();
+      col.classList.remove('drop');
+      const id = e.dataTransfer.getData('text/ai-relay-project');
+      const p = S.projects.find((x) => x.id === id);
+      if (p && p.ownerAccountId !== a.id) startMove(p, a);
+    });
+  }
+  return col;
+}
+
+function card(p) {
+  const pending = p.pendingHandoff;
+  const el = h('article', { class: 'card' + (pending ? ' pending' : ''), draggable: 'true' },
+    h('h3', { text: p.name }),
+    p.goal ? h('p', { class: 'goal', text: p.goal }) : null,
+    pending ? h('div', { class: 'pending-note', text: `Đang chuyển sang ${acc(pending.toAccountId)?.name || '?'}${pending.writtenAt ? ' · đã có bàn giao' : ' · chờ bàn giao'}` }) : null,
+    h('div', { class: 'meta' },
+      h('span', { text: `Bàn giao: ${ago(p.lastHandoffAt)}` }),
+      h('span', { text: `${p.files} file` }),
+      p.digestNewer ? h('span', { class: 'badge warn', text: 'Có tóm tắt tự động mới' }) : null),
+    h('div', { class: 'row' },
+      pending
+        ? h('button', { class: 'small primary', onclick: () => { moveWatch = p.id; moveKey = ''; refresh(); } }, 'Tiếp tục chuyển')
+        : h('button', { class: 'small', title: 'Nhờ AI đang dùng viết bàn giao', onclick: () => handoffNow(p) }, 'Bàn giao ngay'),
+      h('button', { class: 'small', title: 'Sao chép lời nhắn để AI tiếp tục dự án', onclick: () => copyResume(p) }, 'Làm tiếp'),
+      h('button', { class: 'small', onclick: () => detailDialog(p) }, 'Chi tiết')));
+  el.addEventListener('dragstart', (e) => {
+    e.dataTransfer.setData('text/ai-relay-project', p.id);
+    el.classList.add('dragging');
+  });
+  el.addEventListener('dragend', () => el.classList.remove('dragging'));
+  return el;
+}
+
+// ---------- tài khoản ----------
+function accountDialog(a = null) {
+  const name = h('input', { type: 'text', value: a?.name || '', placeholder: 'Ví dụ: Claude A (công việc)' });
+  const kind = h('select', {}, Object.entries(S.kinds).map(([k, v]) => h('option', { value: k, selected: a?.kind === k }, v.label)));
+  const note = h('input', { type: 'text', value: a?.note || '', placeholder: 'Ví dụ: email đăng nhập, gói Pro…' });
+  const foot = [];
+  if (a) {
+    foot.push(h('button', { onclick: async () => {
+      if (!confirm(`Xoá tài khoản "${a.name}"? Các dự án của tài khoản này sẽ về cột "Chưa gán".`)) return;
+      await safe(() => R.removeAccount(a.id), 'Đã xoá tài khoản');
+      closeModal();
+    } }, 'Xoá'));
+  }
+  foot.push(h('button', { onclick: closeModal }, 'Huỷ'));
+  foot.push(h('button', { class: 'primary', onclick: async () => {
+    const data = { name: name.value, kind: kind.value, note: note.value };
+    const r = await safe(() => (a ? R.updateAccount({ id: a.id, patch: data }) : R.addAccount(data)), a ? 'Đã lưu' : 'Đã thêm tài khoản');
+    if (r) closeModal();
+  } }, a ? 'Lưu' : 'Thêm'));
+  openModal(a ? 'Sửa tài khoản' : 'Thêm tài khoản', [
+    h('p', { class: 'muted small-text', text: 'AI Relay không đăng nhập hộ và không lưu mật khẩu. Đây chỉ là nhãn để bạn biết dự án đang ở tài khoản nào; bạn vẫn tự đăng nhập trong từng app.' }),
+    h('label', {}, 'Tên tài khoản'), name,
+    h('label', {}, 'Loại ứng dụng'), kind,
+    h('label', {}, 'Ghi chú ', h('span', { class: 'hint', text: '(không bắt buộc)' })), note,
+  ], foot);
+  name.focus();
+}
+
+// ---------- dự án ----------
+function projectDialog(p = null) {
+  const name = h('input', { type: 'text', value: p?.name || '', placeholder: 'Ví dụ: Kênh video ẩm thực' });
+  const goal = h('textarea', { placeholder: 'Dự án nhằm làm gì, kết quả mong muốn' });
+  goal.value = p?.goal || '';
+  goal.style.minHeight = '70px';
+  const workdir = h('input', { type: 'text', value: p?.workdir || '', placeholder: 'Không bắt buộc. Thư mục code/làm việc trên máy' });
+  const owner = h('select', {}, h('option', { value: '' }, '(chưa gán)'),
+    S.accounts.map((a) => h('option', { value: a.id, selected: p ? p.ownerAccountId === a.id : false }, a.name)));
+  openModal(p ? 'Sửa dự án' : 'Dự án mới', [
+    h('label', {}, 'Tên dự án'), name,
+    h('label', {}, 'Mục tiêu'), goal,
+    h('label', {}, 'Thư mục làm việc ', h('span', { class: 'hint', text: '(để đọc lịch sử Claude Code/Codex và dựng tóm tắt tự động)' })),
+    h('div', { class: 'inline' }, workdir, h('button', { onclick: async () => {
+      const d = await safe(() => R.pickFolder());
+      if (d) workdir.value = d;
+    } }, 'Chọn…')),
+    p ? null : [h('label', {}, 'Tài khoản đang làm'), owner],
+  ], [
+    h('button', { onclick: closeModal }, 'Huỷ'),
+    h('button', { class: 'primary', onclick: async () => {
+      const data = { name: name.value, goal: goal.value, workdir: workdir.value.trim() || null };
+      const r = await safe(() => (p ? R.updateProject({ id: p.id, patch: data }) : R.createProject({ ...data, ownerAccountId: owner.value || null })), p ? 'Đã lưu' : 'Đã tạo dự án');
+      if (r) closeModal();
+    } }, p ? 'Lưu' : 'Tạo dự án'),
+  ]);
+  name.focus();
+}
+
+async function detailDialog(p) {
+  const docs = await safe(() => R.readDocs(p.id));
+  if (!docs) return;
+  const view = h('div', { class: 'doc' });
+  const tabsDef = [['state', 'Bàn giao (STATE)'], ['project', 'Dự án (PROJECT)'], ['decisions', 'Quyết định'], ['log', 'Nhật ký'], ['autoDigest', 'Tóm tắt tự động']];
+  const tabs = h('div', { class: 'tabs' });
+  const show = (key) => {
+    view.textContent = docs[key] || '(trống)';
+    for (const b of tabs.children) b.classList.toggle('active', b.dataset.k === key);
+  };
+  for (const [k, label] of tabsDef) {
+    const b = h('button', { class: 'small', onclick: () => show(k) }, label);
+    b.dataset.k = k;
+    tabs.append(b);
+  }
+  show('state');
+  const owner = acc(p.ownerAccountId);
+  openModal(p.name, [
+    h('p', { class: 'muted small-text' }, `Đang ở: ${owner ? owner.name : 'chưa gán'} · Bàn giao gần nhất: ${ago(p.lastHandoffAt)} · Thư mục: ${p.dir}`),
+    tabs, view,
+  ], [
+    h('button', { onclick: () => projectDialog(p) }, 'Sửa'),
+    h('button', { onclick: () => safe(() => R.addFiles(p.id)).then((n) => n && toast(`Đã thêm ${n} file`)) }, 'Thêm file'),
+    p.workdir ? h('button', { title: 'Dựng từ lịch sử Claude Code/Codex trên máy, không tốn token', onclick: () => safe(() => R.autoDigest(p.id), 'Đã dựng tóm tắt tự động').then(closeModal) }, 'Tóm tắt từ lịch sử') : null,
+    h('button', { onclick: () => R.openDoc({ id: p.id, doc: 'project' }) }, 'Sửa PROJECT.md'),
+    h('button', { onclick: () => R.openFolder(p.id) }, 'Mở thư mục'),
+  ]);
+}
+
+async function handoffNow(p) {
+  const owner = acc(p.ownerAccountId);
+  const prompt = await safe(() => R.handoffPrompt(p.id));
+  if (!prompt) return;
+  await R.copy(prompt);
+  const paste = h('textarea', { placeholder: 'Dán câu trả lời bàn giao của AI vào đây…' });
+  openModal('Bàn giao ngay', [
+    h('p', {}, `Lời nhắn dưới đây đã được sao chép. Dán vào ${owner ? owner.name : 'AI đang dùng'} (Cmd+V) và gửi.`),
+    h('pre', { class: 'prompt', text: prompt }),
+    hasBridge(owner)
+      ? h('p', { class: 'muted small-text', text: 'AI sẽ tự ghi bàn giao vào bộ nhớ dự án qua cầu nối. Thẻ dự án sẽ cập nhật "Bàn giao: vừa xong".' })
+      : [h('label', {}, 'Dán câu trả lời của AI'), paste],
+  ], [
+    owner && ['claude-desktop', 'chatgpt', 'codex'].includes(owner.kind) ? h('button', { onclick: () => R.openAiApp(owner.kind) }, `Mở ${kindLabel(owner.kind)}`) : null,
+    hasBridge(owner) ? h('button', { class: 'primary', onclick: closeModal }, 'Xong') : h('button', { class: 'primary', onclick: async () => {
+      const r = await safe(() => R.pasteHandoff({ id: p.id, text: paste.value, agent: owner?.name || 'AI' }), 'Đã lưu bàn giao');
+      if (r) closeModal();
+    } }, 'Lưu bàn giao'),
+  ].filter(Boolean));
+}
+
+async function copyResume(p) {
+  const owner = acc(p.ownerAccountId);
+  const prompt = await safe(() => R.resumePrompt({ id: p.id }));
+  if (!prompt) return;
+  await R.copy(prompt);
+  openModal('Làm tiếp dự án', [
+    h('p', {}, `Đã sao chép lời nhắn. Mở ${owner ? owner.name : 'AI'} và dán vào cuộc trò chuyện mới.`),
+    h('pre', { class: 'prompt', text: prompt }),
+    hasBridge(owner) ? null : h('p', { class: 'muted small-text', text: 'Nếu dự án có file, hãy kéo các file trong thư mục files/ vào cuộc trò chuyện.' }),
+  ], [
+    hasBridge(owner) ? null : h('button', { onclick: () => R.openFiles(p.id) }, 'Mở thư mục file'),
+    owner && ['claude-desktop', 'chatgpt', 'codex'].includes(owner.kind) ? h('button', { onclick: () => R.openAiApp(owner.kind) }, `Mở ${kindLabel(owner.kind)}`) : null,
+    h('button', { class: 'primary', onclick: closeModal }, 'Xong'),
+  ].filter(Boolean));
+}
+
+// ---------- chuyển dự án A → B ----------
+async function startMove(p, to) {
+  const r = await safe(() => R.startMove({ id: p.id, toAccountId: to.id }));
+  if (!r) return;
+  toast('Đã sao chép lời nhắn bàn giao');
+  moveWatch = p.id;
+  await refresh();
+}
+
+function renderMove(id) {
+  const p = S.projects.find((x) => x.id === id);
+  if (!p || !p.pendingHandoff) {
+    moveWatch = null;
+    return;
+  }
+  const from = acc(p.pendingHandoff.fromAccountId);
+  const to = acc(p.pendingHandoff.toAccountId);
+  const written = !!p.pendingHandoff.writtenAt;
+  const sameApp = from && to && from.kind === to.kind;
+
+  const s1 = h('div', { class: 'step' + (written ? ' done' : '') }, h('h3', { text: `Bàn giao trên ${from ? from.name : 'tài khoản cũ'}` }));
+  if (written) {
+    s1.append(h('p', { text: `Đã nhận bàn giao (${ago(p.pendingHandoff.writtenAt)}).` }));
+  } else {
+    const prompt = h('pre', { class: 'prompt', text: '…' });
+    R.handoffPrompt(p.id).then((t) => (prompt.textContent = t)).catch(() => {});
+    s1.append(
+      h('p', { text: hasBridge(from)
+        ? 'Lời nhắn đã được sao chép. Dán vào cuộc trò chuyện đang làm dự án này và gửi. AI sẽ tự ghi bàn giao, bước này tự đánh dấu xong.'
+        : 'Lời nhắn đã được sao chép. Dán vào cuộc trò chuyện đang làm, rồi dán câu trả lời của AI vào ô bên dưới.' }),
+      prompt,
+      h('div', { class: 'row' },
+        h('button', { class: 'small', onclick: () => R.copy(prompt.textContent).then(() => toast('Đã sao chép')) }, 'Sao chép lại'),
+        from && ['claude-desktop', 'chatgpt', 'codex'].includes(from.kind) ? h('button', { class: 'small', onclick: () => R.openAiApp(from.kind) }, `Mở ${kindLabel(from.kind)}`) : null),
+    );
+    if (!hasBridge(from)) {
+      const paste = h('textarea', { placeholder: 'Dán câu trả lời bàn giao của AI vào đây…' });
+      s1.append(paste, h('button', { class: 'small primary', onclick: () => safe(() => R.pasteHandoff({ id: p.id, text: paste.value, agent: from?.name || 'AI' }), 'Đã lưu bàn giao').then(refresh) }, 'Lưu bàn giao'));
+    }
+    s1.append(p.workdir
+      ? h('p', { class: 'muted small-text' }, 'Tài khoản cũ đã hết lượt, không viết được? ',
+        h('button', { class: 'link', onclick: () => safe(() => R.autoDigest(p.id), 'Đã dựng tóm tắt tự động (0 token)').then(refresh) }, 'Dựng từ lịch sử trên máy'),
+        ', hoặc bấm Hoàn tất để dùng bàn giao gần nhất.')
+      : h('p', { class: 'muted small-text', text: `Tài khoản cũ đã hết lượt, không viết được? Bấm Hoàn tất để dùng bàn giao gần nhất (${ago(p.lastHandoffAt)}).` }));
+  }
+
+  const s2 = h('div', { class: 'step' }, h('h3', { text: `Mở ${to ? to.name : 'tài khoản mới'}` }),
+    h('p', { text: sameApp
+      ? `Trong ${kindLabel(to.kind)}: đăng xuất "${from.name}" rồi đăng nhập "${to.name}". Cầu nối được cài theo máy nên vẫn giữ nguyên sau khi đổi tài khoản.`
+      : `Mở ${to ? kindLabel(to.kind) : 'ứng dụng AI'} và đăng nhập "${to ? to.name : ''}" nếu cần.` }),
+    to && ['claude-desktop', 'chatgpt', 'codex'].includes(to.kind) ? h('button', { class: 'small', onclick: () => R.openAiApp(to.kind) }, `Mở ${kindLabel(to.kind)}`) : null);
+
+  const s3 = h('div', { class: 'step' }, h('h3', { text: 'Hoàn tất và làm tiếp' }),
+    h('p', { text: hasBridge(to)
+      ? 'Bấm Hoàn tất: lời nhắn tiếp tục được sao chép. Dán vào cuộc trò chuyện mới, AI sẽ tự đọc bộ nhớ dự án.'
+      : 'Bấm Hoàn tất: toàn bộ ngữ cảnh được sao chép và thư mục file được mở. Dán vào cuộc trò chuyện mới và kéo các file vào.' }));
+
+  openModal(`Chuyển "${p.name}" sang ${to ? to.name : '?'}`, h('div', { class: 'steps' }, s1, s2, s3), [
+    h('button', { onclick: async () => {
+      await safe(() => R.cancelMove(p.id), 'Đã huỷ chuyển');
+      closeModal();
+    } }, 'Huỷ chuyển'),
+    h('button', { onclick: () => { moveWatch = null; modal.close(); } }, 'Để sau'),
+    h('button', { class: 'primary', onclick: async () => {
+      if (!written && !confirm('Chưa có bàn giao mới. Vẫn hoàn tất và dùng bàn giao gần nhất?')) return;
+      const r = await safe(() => R.completeMove(p.id));
+      if (!r) return;
+      moveWatch = null;
+      if (!hasBridge(r.to)) R.openFiles(p.id);
+      openModal('Đã chuyển xong', [
+        h('p', {}, `Dự án đã thuộc ${r.to ? r.to.name : '?'}. Lời nhắn sau đã được sao chép, dán vào cuộc trò chuyện mới:`),
+        h('pre', { class: 'prompt', text: r.prompt }),
+      ], [h('button', { class: 'primary', onclick: closeModal }, 'Xong')]);
+    } }, 'Hoàn tất'),
+  ]);
+}
+
+// Tự làm mới khi đang chờ AI ghi bàn giao qua cầu nối.
+setInterval(() => {
+  if (moveWatch && modal.open) refresh();
+}, 4000);
+
+// ---------- cài đặt ----------
+function settingsDialog() {
+  const st = S.settings;
+  const time = h('input', { type: 'time', value: st.dailyTime });
+  const thr = h('input', { type: 'number', min: '50', max: '99', value: String(st.usageThreshold) });
+  const keep = h('input', { type: 'number', min: '1', max: '90', value: String(st.keepSnapshots) });
+  const login = h('input', { type: 'checkbox', checked: st.openAtLogin });
+  const bridges = ['claude-desktop', 'claude-code', 'codex'].map((k) => {
+    const s = S.integrations[k];
+    return h('div', { class: 'bridge-row' },
+      h('div', {}, h('b', { text: kindLabel(k) }), h('div', { class: 'muted small-text', text: s.installed ? `Đã cài · ${s.file}` : 'Chưa cài' })),
+      h('button', { class: 'small' + (s.installed ? '' : ' primary'), onclick: async () => {
+        const r = await safe(() => R.installBridge(k));
+        if (r) {
+          toast(r.note || 'Đã cài cầu nối');
+          await refresh();
+          settingsDialog();
+        }
+      } }, s.installed ? 'Cài lại' : 'Cài cầu nối'));
+  });
+  openModal('Cài đặt', [
+    h('h3', { text: 'Cầu nối cho AI' }),
+    h('p', { class: 'muted small-text', text: 'Cho phép Claude Desktop, Claude Code và Codex tự đọc và ghi bộ nhớ dự án. Sau khi cài, thoát hẳn app AI rồi mở lại. ChatGPT chưa hỗ trợ kiểu cầu nối này, AI Relay sẽ dùng cách sao chép và dán.' }),
+    bridges,
+    h('h3', { text: 'Bàn giao tự động' }),
+    h('label', {}, 'Giờ chụp lại hằng ngày ', h('span', { class: 'hint', text: '(không gọi AI, không tốn token; app cần đang chạy)' })), time,
+    h('label', {}, 'Nhắc bàn giao khi Codex đã dùng quá (%)'), thr,
+    h('label', {}, 'Số bản chụp giữ lại cho mỗi dự án'), keep,
+    h('label', { class: 'inline' }, login, ' Mở AI Relay cùng máy'),
+    h('p', { class: 'muted small-text' }, `Lần chụp gần nhất: ${st.lastDailyRun || 'chưa có'} · Dữ liệu nằm tại ${S.home}`),
+  ], [
+    h('button', { onclick: () => R.openHome() }, 'Mở thư mục dữ liệu'),
+    h('button', { onclick: () => safe(() => R.runDailyNow(), 'Đã chụp lại tất cả dự án').then(refresh) }, 'Chụp ngay'),
+    h('button', { class: 'primary', onclick: async () => {
+      const r = await safe(() => R.updateSettings({ dailyTime: time.value, usageThreshold: Number(thr.value), keepSnapshots: Number(keep.value), openAtLogin: login.checked }), 'Đã lưu cài đặt');
+      if (r) closeModal();
+    } }, 'Lưu'),
+  ]);
+}
+
+$('#btn-new-project').addEventListener('click', () => projectDialog());
+$('#btn-new-account').addEventListener('click', () => accountDialog());
+$('#btn-settings').addEventListener('click', () => settingsDialog());
+
+refresh();
+setInterval(() => {
+  if (!modal.open) refresh();
+}, 30000);

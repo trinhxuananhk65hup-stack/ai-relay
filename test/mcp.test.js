@@ -1,0 +1,58 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sandbox } from './helpers.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+let client;
+
+before(async () => {
+  sandbox();
+  // Chạy cầu nối như Claude Desktop/Codex sẽ chạy: một tiến trình riêng qua stdio.
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [path.join(here, '..', 'mcp', 'server.js')],
+    env: { ...process.env },
+  });
+  client = new Client({ name: 'test', version: '0' });
+  await client.connect(transport);
+});
+after(async () => client?.close());
+
+const call = async (name, args = {}) => {
+  const r = await client.callTool({ name, arguments: args });
+  return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
+};
+
+test('liệt kê công cụ và hướng dẫn', async () => {
+  const { tools } = await client.listTools();
+  const names = tools.map((t) => t.name).sort();
+  assert.deepEqual(names, ['add_note', 'create_project', 'get_project_context', 'list_projects', 'read_file', 'save_file', 'write_handoff']);
+  assert.match(client.getInstructions(), /KHÔNG ghi liên tục/);
+});
+
+test('luồng đầy đủ: tạo, lưu file, bàn giao, đọc lại', async () => {
+  assert.match((await call('list_projects')).text, /Chưa có dự án/);
+  assert.match((await call('create_project', { name: 'Phim hoạt hình ngắn', goal: '10 tập' })).text, /phim-hoat-hinh-ngan/);
+  assert.match((await call('save_file', { project: 'phim hoạt hình', path: 'kich-ban/tap-1.md', content: 'Cảnh 1' })).text, /Đã lưu/);
+  const w = await call('write_handoff', {
+    project: 'phim-hoat-hinh-ngan', agent: 'Claude Desktop',
+    done: ['Kịch bản tập 1'], nextSteps: ['Vẽ storyboard tập 1'], triedFailed: ['Phong cách 3D quá chậm'],
+  });
+  assert.equal(w.isError, false);
+  const ctx = (await call('get_project_context', { project: 'Phim hoạt hình ngắn' })).text;
+  assert.match(ctx, /Vẽ storyboard tập 1/);
+  assert.match(ctx, /Phong cách 3D quá chậm/);
+  assert.match(ctx, /files\/kich-ban\/tap-1.md/);
+  assert.equal((await call('read_file', { project: 'phim-hoat-hinh-ngan', path: 'kich-ban/tap-1.md' })).text, 'Cảnh 1');
+  assert.equal((await call('add_note', { project: 'phim-hoat-hinh-ngan', text: 'Chốt 24fps', kind: 'decision' })).isError, false);
+});
+
+test('lỗi rõ ràng khi sai tên dự án', async () => {
+  const r = await call('get_project_context', { project: 'không có' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /Không tìm thấy dự án/);
+});

@@ -1,0 +1,463 @@
+// Kho dữ liệu dự án của AI Relay: tài khoản, dự án, bàn giao, nhật ký, quyết định.
+// Mọi thứ là file chữ thường trên máy người dùng, mở được bằng bất kỳ trình soạn thảo nào.
+import fs from 'node:fs';
+import path from 'node:path';
+import { relayHome, projectsDir, configPath, projectDir } from './paths.js';
+
+export const ACCOUNT_KINDS = {
+  'claude-desktop': { label: 'Claude Desktop', mcp: true },
+  'claude-code': { label: 'Claude Code', mcp: true },
+  codex: { label: 'Codex', mcp: true },
+  chatgpt: { label: 'ChatGPT', mcp: false },
+  other: { label: 'AI khác', mcp: false },
+};
+
+const DEFAULT_CONFIG = {
+  version: 1,
+  accounts: [],
+  dailyTime: '21:00',
+  usageThreshold: 85,
+  lastDailyRun: null,
+  keepSnapshots: 14,
+};
+
+const FILES = {
+  project: 'PROJECT.md',
+  state: 'STATE.md',
+  decisions: 'DECISIONS.md',
+  log: 'LOG.md',
+  meta: 'relay.json',
+};
+
+const now = () => new Date().toISOString();
+const today = (d = new Date()) => {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+
+function ensureDir(p) {
+  fs.mkdirSync(p, { recursive: true });
+  return p;
+}
+
+function readJson(p, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(p, data) {
+  ensureDir(path.dirname(p));
+  const tmp = `${p}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
+  fs.renameSync(tmp, p);
+}
+
+function readText(p) {
+  try {
+    return fs.readFileSync(p, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function slugify(name) {
+  const s = String(name)
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return s || 'du-an';
+}
+
+// ---------- Cấu hình & tài khoản ----------
+
+export function loadConfig() {
+  ensureDir(relayHome());
+  const cfg = { ...DEFAULT_CONFIG, ...readJson(configPath(), {}) };
+  if (!Array.isArray(cfg.accounts)) cfg.accounts = [];
+  return cfg;
+}
+
+export function saveConfig(cfg) {
+  writeJson(configPath(), cfg);
+  return cfg;
+}
+
+export function updateSettings(patch) {
+  const cfg = loadConfig();
+  for (const k of ['dailyTime', 'usageThreshold', 'keepSnapshots', 'lastDailyRun']) {
+    if (patch[k] !== undefined) cfg[k] = patch[k];
+  }
+  if (cfg.dailyTime && !/^\d{2}:\d{2}$/.test(cfg.dailyTime)) throw new Error('Giờ phải có dạng HH:MM');
+  return saveConfig(cfg);
+}
+
+export function listAccounts() {
+  return loadConfig().accounts;
+}
+
+export function addAccount({ name, kind, note = '' }) {
+  if (!name || !String(name).trim()) throw new Error('Cần đặt tên tài khoản');
+  if (!ACCOUNT_KINDS[kind]) throw new Error(`Loại tài khoản không hợp lệ: ${kind}`);
+  const cfg = loadConfig();
+  let id = slugify(name);
+  let i = 2;
+  while (cfg.accounts.some((a) => a.id === id)) id = `${slugify(name)}-${i++}`;
+  const acc = { id, name: String(name).trim(), kind, note };
+  cfg.accounts.push(acc);
+  saveConfig(cfg);
+  return acc;
+}
+
+export function updateAccount(id, patch) {
+  const cfg = loadConfig();
+  const acc = cfg.accounts.find((a) => a.id === id);
+  if (!acc) throw new Error(`Không tìm thấy tài khoản ${id}`);
+  if (patch.name) acc.name = String(patch.name).trim();
+  if (patch.note !== undefined) acc.note = patch.note;
+  if (patch.kind) {
+    if (!ACCOUNT_KINDS[patch.kind]) throw new Error('Loại tài khoản không hợp lệ');
+    acc.kind = patch.kind;
+  }
+  saveConfig(cfg);
+  return acc;
+}
+
+export function removeAccount(id) {
+  const cfg = loadConfig();
+  cfg.accounts = cfg.accounts.filter((a) => a.id !== id);
+  saveConfig(cfg);
+  for (const p of listProjects()) {
+    if (p.ownerAccountId === id) saveMeta(p.id, { ...p, ownerAccountId: null });
+  }
+}
+
+export function getAccount(id) {
+  return listAccounts().find((a) => a.id === id) || null;
+}
+
+// ---------- Dự án ----------
+
+function metaPath(id) {
+  return path.join(projectDir(id), FILES.meta);
+}
+
+function saveMeta(id, meta) {
+  const clean = { ...meta };
+  delete clean.dir;
+  writeJson(metaPath(id), clean);
+}
+
+export function projectPaths(id) {
+  const dir = projectDir(id);
+  return {
+    dir,
+    project: path.join(dir, FILES.project),
+    state: path.join(dir, FILES.state),
+    decisions: path.join(dir, FILES.decisions),
+    log: path.join(dir, FILES.log),
+    files: path.join(dir, 'files'),
+    transcripts: path.join(dir, 'transcripts'),
+    snapshots: path.join(dir, 'snapshots'),
+    autoDigest: path.join(dir, 'AUTO-DIGEST.md'),
+  };
+}
+
+export function listProjects() {
+  const dir = projectsDir();
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && fs.existsSync(metaPath(d.name)))
+    .map((d) => getProject(d.name))
+    .filter(Boolean)
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+export function getProject(id) {
+  const meta = readJson(metaPath(id), null);
+  if (!meta) return null;
+  return { ...meta, id, dir: projectDir(id) };
+}
+
+/** Tìm dự án theo id, tên, hoặc một phần tên (không phân biệt dấu). */
+export function findProject(query) {
+  if (!query) return null;
+  const direct = getProject(query);
+  if (direct) return direct;
+  const q = slugify(query);
+  const all = listProjects();
+  return (
+    all.find((p) => slugify(p.name) === q) ||
+    all.find((p) => p.id.includes(q) || slugify(p.name).includes(q)) ||
+    null
+  );
+}
+
+export function requireProject(query) {
+  const p = findProject(query);
+  if (!p) {
+    const names = listProjects().map((x) => `"${x.name}" (${x.id})`).join(', ') || 'chưa có dự án nào';
+    throw new Error(`Không tìm thấy dự án "${query}". Các dự án hiện có: ${names}`);
+  }
+  return p;
+}
+
+export function createProject({ name, goal = '', workdir = null, ownerAccountId = null, details = '' }) {
+  if (!name || !String(name).trim()) throw new Error('Cần đặt tên dự án');
+  ensureDir(projectsDir());
+  let id = slugify(name);
+  let i = 2;
+  while (fs.existsSync(projectDir(id))) id = `${slugify(name)}-${i++}`;
+  const p = projectPaths(id);
+  ensureDir(p.dir);
+  ensureDir(p.files);
+  ensureDir(p.transcripts);
+  const meta = {
+    name: String(name).trim(),
+    goal: goal || '',
+    workdir: workdir || null,
+    ownerAccountId,
+    createdAt: now(),
+    updatedAt: now(),
+    lastHandoffAt: null,
+    pendingHandoff: null,
+    history: [],
+  };
+  saveMeta(id, meta);
+  fs.writeFileSync(
+    p.project,
+    `# ${meta.name}\n\n## Mục tiêu\n\n${goal || '(chưa ghi)'}\n\n## Yêu cầu, phong cách, quy định cố định\n\n${details || '- (bổ sung tại đây)'}\n` +
+      (workdir ? `\n## Thư mục làm việc\n\n${workdir}\n` : ''),
+  );
+  fs.writeFileSync(p.state, `# Bàn giao: ${meta.name}\n\n_Chưa có bàn giao nào._\n`);
+  fs.writeFileSync(p.decisions, `# Quyết định và những cách đã thử\n\n`);
+  fs.writeFileSync(p.log, `# Nhật ký\n\n`);
+  appendLog(id, 'Tạo dự án', 'AI Relay');
+  return getProject(id);
+}
+
+export function updateProject(id, patch) {
+  const p = getProject(id);
+  if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
+  const next = { ...p };
+  for (const k of ['name', 'goal', 'workdir', 'ownerAccountId']) {
+    if (patch[k] !== undefined) next[k] = patch[k];
+  }
+  next.updatedAt = now();
+  saveMeta(id, next);
+  return getProject(id);
+}
+
+export function appendLog(id, text, agent = 'AI') {
+  const p = projectPaths(id);
+  fs.appendFileSync(p.log, `- [${now()}] (${agent}) ${String(text).replace(/\n+/g, ' ')}\n`);
+}
+
+export function addDecisions(id, { decisions = [], triedFailed = [] }, agent = 'AI') {
+  const p = projectPaths(id);
+  const lines = [];
+  for (const d of decisions) lines.push(`- [${today()}] Quyết định: ${d} _(${agent})_`);
+  for (const t of triedFailed) lines.push(`- [${today()}] Đã thử, không được: ${t} _(${agent})_`);
+  if (lines.length) fs.appendFileSync(p.decisions, lines.join('\n') + '\n');
+}
+
+function bullets(list) {
+  const arr = (Array.isArray(list) ? list : [list]).filter((x) => x && String(x).trim());
+  return arr.length ? arr.map((x) => `- ${x}`).join('\n') : '- (không có)';
+}
+
+export function renderHandoff(project, h, agent, at = now()) {
+  return [
+    `# Bàn giao: ${project.name}`,
+    '',
+    `_Cập nhật: ${at} · bởi ${agent}_`,
+    '',
+    '## Mục tiêu',
+    '',
+    h.goal || project.goal || '(xem PROJECT.md)',
+    '',
+    '## Đã xong',
+    '',
+    bullets(h.done),
+    '',
+    '## Đang làm dở',
+    '',
+    bullets(h.inProgress),
+    '',
+    '## Bước tiếp theo',
+    '',
+    bullets(h.nextSteps),
+    '',
+    '## Đã thử nhưng không được',
+    '',
+    bullets(h.triedFailed),
+    '',
+    '## Quyết định quan trọng',
+    '',
+    bullets(h.decisions),
+    '',
+    '## File quan trọng',
+    '',
+    bullets(h.files),
+    '',
+    '## Ghi chú',
+    '',
+    h.notes || '(không có)',
+    '',
+  ].join('\n');
+}
+
+/** Ghi bản bàn giao có cấu trúc (từ AI qua MCP). */
+export function writeHandoff(id, h, agent = 'AI') {
+  const project = getProject(id);
+  if (!project) throw new Error(`Không tìm thấy dự án ${id}`);
+  const p = projectPaths(id);
+  const at = now();
+  fs.writeFileSync(p.state, renderHandoff(project, h, agent, at));
+  addDecisions(id, { decisions: h.decisions || [], triedFailed: h.triedFailed || [] }, agent);
+  appendLog(id, `Ghi bàn giao. ${h.summary || ''}`.trim(), agent);
+  return markHandoffWritten(id, at);
+}
+
+/** Lưu bản bàn giao dán tay (ví dụ câu trả lời của ChatGPT). */
+export function writeHandoffText(id, markdown, agent = 'Dán tay') {
+  const project = getProject(id);
+  if (!project) throw new Error(`Không tìm thấy dự án ${id}`);
+  const text = String(markdown || '').trim();
+  if (!text) throw new Error('Nội dung bàn giao đang trống');
+  const at = now();
+  const body = text.startsWith('# ') ? text : `# Bàn giao: ${project.name}\n\n${text}`;
+  const withStamp = body.replace(/^(# .*\n)/, `$1\n_Cập nhật: ${at} · bởi ${agent}_\n`);
+  fs.writeFileSync(projectPaths(id).state, withStamp + '\n');
+  appendLog(id, 'Ghi bàn giao (dán tay)', agent);
+  return markHandoffWritten(id, at);
+}
+
+function markHandoffWritten(id, at) {
+  const meta = getProject(id);
+  meta.lastHandoffAt = at;
+  meta.updatedAt = at;
+  if (meta.pendingHandoff) meta.pendingHandoff.writtenAt = at;
+  saveMeta(id, meta);
+  return getProject(id);
+}
+
+export function readProjectDocs(id) {
+  const p = projectPaths(id);
+  return {
+    project: readText(p.project),
+    state: readText(p.state),
+    decisions: readText(p.decisions),
+    log: readText(p.log),
+    autoDigest: readText(p.autoDigest),
+  };
+}
+
+export function tailLines(text, n) {
+  const lines = String(text).trimEnd().split('\n');
+  return lines.slice(-n).join('\n');
+}
+
+/** Danh sách file đính kèm của dự án (đệ quy, bỏ file ẩn), kèm kích thước. */
+export function listProjectFiles(id, { max = 200 } = {}) {
+  const root = projectPaths(id).files;
+  const out = [];
+  const walk = (dir) => {
+    if (out.length >= max || !fs.existsSync(dir)) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (out.length < max) out.push({ path: path.relative(root, full), size: fs.statSync(full).size });
+    }
+  };
+  walk(root);
+  return out;
+}
+
+export function saveProjectFile(id, relPath, content) {
+  const root = projectPaths(id).files;
+  const target = path.resolve(root, relPath);
+  if (!target.startsWith(path.resolve(root) + path.sep)) throw new Error('Đường dẫn file không hợp lệ');
+  ensureDir(path.dirname(target));
+  fs.writeFileSync(target, content);
+  return target;
+}
+
+export function readProjectFile(id, relPath, maxBytes = 200_000) {
+  const root = projectPaths(id).files;
+  const target = path.resolve(root, relPath);
+  if (!target.startsWith(path.resolve(root) + path.sep)) throw new Error('Đường dẫn file không hợp lệ');
+  const buf = fs.readFileSync(target);
+  return buf.subarray(0, maxBytes).toString('utf8');
+}
+
+// ---------- Chuyển dự án giữa tài khoản ----------
+
+/** Bước 1 khi kéo dự án từ A sang B: ghi nhận yêu cầu, chờ A viết bàn giao. */
+export function requestMove(id, toAccountId) {
+  const p = getProject(id);
+  if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
+  if (toAccountId && !getAccount(toAccountId)) throw new Error('Không tìm thấy tài khoản đích');
+  p.pendingHandoff = { fromAccountId: p.ownerAccountId, toAccountId, requestedAt: now(), writtenAt: null };
+  p.updatedAt = now();
+  saveMeta(id, p);
+  appendLog(id, `Yêu cầu chuyển từ ${accName(p.ownerAccountId)} sang ${accName(toAccountId)}`, 'AI Relay');
+  return getProject(id);
+}
+
+/** Bước 2: hoàn tất chuyển (sau khi đã có bàn giao, hoặc người dùng chọn bỏ qua). */
+export function completeMove(id) {
+  const p = getProject(id);
+  if (!p?.pendingHandoff) throw new Error('Dự án không có yêu cầu chuyển nào đang chờ');
+  const { fromAccountId, toAccountId } = p.pendingHandoff;
+  p.history = [...(p.history || []), { at: now(), from: fromAccountId, to: toAccountId, handoffAt: p.pendingHandoff.writtenAt }];
+  p.ownerAccountId = toAccountId;
+  p.pendingHandoff = null;
+  p.updatedAt = now();
+  saveMeta(id, p);
+  appendLog(id, `Đã chuyển sang ${accName(toAccountId)}`, 'AI Relay');
+  return getProject(id);
+}
+
+export function cancelMove(id) {
+  const p = getProject(id);
+  if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
+  p.pendingHandoff = null;
+  saveMeta(id, p);
+  return getProject(id);
+}
+
+function accName(id) {
+  return getAccount(id)?.name || (id ? id : 'chưa gán');
+}
+
+// ---------- Chụp lại hằng ngày (không gọi AI) ----------
+
+export function snapshotProject(id, { date = today(), keep } = {}) {
+  const p = projectPaths(id);
+  const dest = ensureDir(path.join(p.snapshots, date));
+  for (const f of [p.project, p.state, p.decisions, p.log, p.autoDigest]) {
+    if (fs.existsSync(f)) fs.copyFileSync(f, path.join(dest, path.basename(f)));
+  }
+  fs.writeFileSync(
+    path.join(dest, 'files.txt'),
+    listProjectFiles(id, { max: 2000 }).map((f) => `${f.path}\t${f.size}`).join('\n') + '\n',
+  );
+  const k = keep ?? loadConfig().keepSnapshots ?? 14;
+  const all = fs.readdirSync(p.snapshots).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  for (const old of all.slice(0, Math.max(0, all.length - k))) {
+    fs.rmSync(path.join(p.snapshots, old), { recursive: true, force: true });
+  }
+  return dest;
+}
+
+export { today, now, readText, ensureDir };

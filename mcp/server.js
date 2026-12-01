@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+// Cầu nối MCP "ai-relay": cho Claude Desktop, Claude Code, Codex đọc và ghi bộ nhớ dự án trên máy.
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { pathToFileURL } from 'node:url';
+import * as store from '../core/store.js';
+import { projectContextForAgent } from '../core/handoff.js';
+
+const INSTRUCTIONS = `AI Relay lưu bộ nhớ dự án trên máy người dùng để nhiều tài khoản/ứng dụng AI làm tiếp cùng một dự án.
+- Khi người dùng nói "tiếp tục dự án X" hoặc nhắc tới một dự án: gọi get_project_context, tóm tắt hiện trạng, chờ xác nhận rồi mới làm.
+- KHÔNG ghi liên tục trong lúc làm (để tiết kiệm lượt dùng). Chỉ gọi write_handoff khi: người dùng yêu cầu bàn giao/chuyển tài khoản, hoặc bạn thấy cảnh báo sắp hết lượt dùng/sắp chạm giới hạn phiên.
+- Bản bàn giao phải đủ để AI khác làm tiếp mà không cần đọc lại cuộc trò chuyện: ghi cụ thể tên file, thông số, việc đang dở, và những cách đã thử thất bại.
+- Nội dung quan trọng chưa nằm trong file nào (kịch bản, prompt, code) thì lưu bằng save_file trước khi bàn giao.`;
+
+const ok = (text) => ({ content: [{ type: 'text', text }] });
+const fail = (e) => ({ content: [{ type: 'text', text: `Lỗi: ${e.message || e}` }], isError: true });
+const wrap = (fn) => async (args) => {
+  try {
+    return await fn(args || {});
+  } catch (e) {
+    return fail(e);
+  }
+};
+
+export function createServer() {
+  const server = new McpServer({ name: 'ai-relay', version: '0.1.0' }, { instructions: INSTRUCTIONS });
+  const strList = z.array(z.string()).optional();
+
+  server.registerTool(
+    'list_projects',
+    { description: 'Liệt kê các dự án trong AI Relay, kèm tài khoản đang phụ trách và thời điểm bàn giao gần nhất.', inputSchema: {} },
+    wrap(async () => {
+      const ps = store.listProjects();
+      if (!ps.length) return ok('Chưa có dự án nào. Dùng create_project để tạo.');
+      return ok(
+        ps
+          .map((p) => {
+            const acc = store.getAccount(p.ownerAccountId);
+            return `- ${p.name} (id: ${p.id}) · phụ trách: ${acc ? acc.name : 'chưa gán'} · bàn giao gần nhất: ${p.lastHandoffAt || 'chưa có'}${p.pendingHandoff ? ' · ĐANG CHỜ BÀN GIAO' : ''}`;
+          })
+          .join('\n'),
+      );
+    }),
+  );
+
+  server.registerTool(
+    'get_project_context',
+    {
+      description: 'Đọc toàn bộ ngữ cảnh của một dự án (mục tiêu, bàn giao mới nhất, quyết định, nhật ký, danh sách file) để làm tiếp.',
+      inputSchema: { project: z.string().describe('Id hoặc tên dự án') },
+    },
+    wrap(async ({ project }) => {
+      const p = store.requireProject(project);
+      return ok(projectContextForAgent(p.id));
+    }),
+  );
+
+  server.registerTool(
+    'write_handoff',
+    {
+      description:
+        'Ghi bản bàn giao cho dự án (thay STATE.md). Chỉ gọi khi người dùng yêu cầu bàn giao/chuyển tài khoản hoặc khi sắp hết lượt dùng.',
+      inputSchema: {
+        project: z.string().describe('Id hoặc tên dự án'),
+        agent: z.string().optional().describe('Tên AI/ứng dụng đang ghi, ví dụ "Claude Desktop"'),
+        goal: z.string().optional(),
+        done: strList.describe('Những việc đã xong'),
+        inProgress: strList.describe('Việc đang làm dở, ghi rõ đang ở bước nào'),
+        nextSteps: strList.describe('Các bước tiếp theo theo thứ tự'),
+        triedFailed: strList.describe('Những cách đã thử nhưng không được, kèm lý do'),
+        decisions: strList.describe('Các quyết định đã chốt'),
+        files: strList.describe('File quan trọng (đường dẫn đầy đủ)'),
+        notes: z.string().optional().describe('Ghi chú, nội dung đã chốt cần chép nguyên văn'),
+        summary: z.string().optional().describe('Một câu tóm tắt cho nhật ký'),
+      },
+    },
+    wrap(async (a) => {
+      const p = store.requireProject(a.project);
+      const updated = store.writeHandoff(p.id, a, a.agent || 'AI');
+      const pending = updated.pendingHandoff
+        ? ` Dự án đang chờ chuyển sang "${store.getAccount(updated.pendingHandoff.toAccountId)?.name || '?'}"; người dùng sẽ hoàn tất trong app AI Relay.`
+        : '';
+      return ok(`Đã ghi bàn giao cho "${p.name}" vào ${store.projectPaths(p.id).state}.${pending}`);
+    }),
+  );
+
+  server.registerTool(
+    'create_project',
+    {
+      description: 'Tạo dự án mới trong AI Relay.',
+      inputSchema: {
+        name: z.string(),
+        goal: z.string().optional(),
+        details: z.string().optional().describe('Yêu cầu, phong cách, quy định cố định'),
+        workdir: z.string().optional().describe('Thư mục code/làm việc trên máy, nếu có'),
+      },
+    },
+    wrap(async (a) => {
+      const p = store.createProject(a);
+      return ok(`Đã tạo dự án "${p.name}" (id: ${p.id}) tại ${p.dir}`);
+    }),
+  );
+
+  server.registerTool(
+    'save_file',
+    {
+      description: 'Lưu một file chữ (kịch bản, prompt, code, ghi chú) vào thư mục files/ của dự án để AI sau dùng lại.',
+      inputSchema: { project: z.string(), path: z.string().describe('Đường dẫn tương đối, ví dụ "kich-ban/tap-1.md"'), content: z.string() },
+    },
+    wrap(async ({ project, path: rel, content }) => {
+      const p = store.requireProject(project);
+      const full = store.saveProjectFile(p.id, rel, content);
+      store.appendLog(p.id, `Lưu file ${rel}`, 'AI');
+      return ok(`Đã lưu ${full}`);
+    }),
+  );
+
+  server.registerTool(
+    'read_file',
+    { description: 'Đọc một file trong thư mục files/ của dự án.', inputSchema: { project: z.string(), path: z.string() } },
+    wrap(async ({ project, path: rel }) => {
+      const p = store.requireProject(project);
+      return ok(store.readProjectFile(p.id, rel));
+    }),
+  );
+
+  server.registerTool(
+    'add_note',
+    {
+      description: 'Ghi nhanh một dòng nhật ký hoặc một quyết định quan trọng (dùng tiết kiệm, không ghi liên tục).',
+      inputSchema: { project: z.string(), text: z.string(), kind: z.enum(['log', 'decision', 'tried_failed']).optional() },
+    },
+    wrap(async ({ project, text, kind = 'log' }) => {
+      const p = store.requireProject(project);
+      if (kind === 'decision') store.addDecisions(p.id, { decisions: [text] });
+      else if (kind === 'tried_failed') store.addDecisions(p.id, { triedFailed: [text] });
+      else store.appendLog(p.id, text, 'AI');
+      return ok('Đã ghi.');
+    }),
+  );
+
+  return server;
+}
+
+const isMain = !!process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain || process.env.AI_RELAY_MCP === '1') {
+  const server = createServer();
+  await server.connect(new StdioServerTransport());
+}

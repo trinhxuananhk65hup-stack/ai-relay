@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:" />
+  <title>AI Relay</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⇄</span>
+      <div>
+        <h1>AI Relay</h1>
+        <p class="sub">Kéo dự án sang tài khoản khác để làm tiếp, không mất ngữ cảnh</p>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="btn-new-project" class="primary">+ Dự án</button>
+      <button id="btn-new-account">+ Tài khoản</button>
+      <button id="btn-settings" title="Cài đặt">⚙︎ Cài đặt</button>
+    </div>
+  </header>
+
+  <div id="banners"></div>
+
+  <main id="board" class="board" aria-label="Các tài khoản và dự án"></main>
+
+  <div id="empty" class="empty hidden">
+    <h2>Bắt đầu trong 3 bước</h2>
+    <ol>
+      <li>Bấm <b>+ Tài khoản</b> và thêm các tài khoản AI bạn dùng (ví dụ "Claude A", "Claude B", "ChatGPT", "Codex").</li>
+      <li>Vào <b>Cài đặt</b>, bấm <b>Cài cầu nối</b> cho Claude Desktop, Claude Code, Codex để AI tự đọc và ghi bộ nhớ dự án.</li>
+      <li>Bấm <b>+ Dự án</b>. Khi cần chuyển, kéo thẻ dự án sang cột tài khoản khác.</li>
+    </ol>
+  </div>
+
+  <dialog id="modal"><div id="modal-body"></div></dialog>
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
