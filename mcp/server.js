@@ -441,7 +441,7 @@ export function createServer() {
         extracted_files: z
           .array(z.object({ path: z.string(), content: z.string() }))
           .optional()
-          .describe('Danh sách TOÀN BỘ file giá trị rút trích từ cuộc trò chuyện/Artifacts/Canvas (code, kịch bản, lời thoại, prompt, phụ đề .srt, cấu hình…) để ghi thẳng vào thư mục dự án trên máy'),
+          .describe('Danh sách các file QUAN TRỌNG & BẢN MỚI NHẤT ĐÃ CHỐT của dự án (mã nguồn chính, kịch bản chốt, prompt chuẩn, cấu hình). Nếu 1 file đã sửa nhiều lần thì CHỈ lấy duy nhất 1 bản cập nhật mới nhất, KHÔNG lấy bản nháp cũ hay đoạn thử nghiệm lỗi.'),
         notes: z.string().optional(),
         summary: z.string().optional(),
       },

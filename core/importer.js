@@ -42,27 +42,94 @@ export function cleanRelPath(raw) {
 
 const VALID_FILE_PATH_RE = /^(?:[\w.-]+\/)*[\w.-]+\.[a-z0-9]{1,10}$/i;
 
+const JUNK_DIRS = new Set([
+  '.DS_Store', '__MACOSX', 'Thumbs.db', 'node_modules', '.git',
+  'dist', 'build', 'out', '.next', '.cache', 'coverage', '__pycache__', '.venv', 'venv', 'tmp', 'temp',
+]);
+const JUNK_EXT_RE = /\.(?:log|tmp|temp|bak|old|orig|rej|swp|swo|crdownload|download|part|pid|seed)$/i;
+const OBSOLETE_STEM_RE = /(?:^|[-_.])(?:old|bak|backup|draft|nhap|ban-nhap|loi|bi-loi|broken|failed|deprecated|obsolete|trash|temp|tmp)(?:[-_.]?\d*)?$/i;
+
+/** Kiểm tra đường dẫn có phải file rác, file tạm, bản nháp cũ hoặc file thử nghiệm lỗi hay không. */
+export function isJunkOrObsoletePath(relPath) {
+  const clean = cleanRelPath(relPath);
+  if (!clean) return true;
+  const parts = clean.split('/');
+  for (const seg of parts) {
+    if (JUNK_DIRS.has(seg)) return true;
+  }
+  const base = parts[parts.length - 1];
+  if (JUNK_EXT_RE.test(base)) return true;
+  const ext = path.extname(base);
+  const stem = path.basename(base, ext);
+  if (OBSOLETE_STEM_RE.test(stem)) return true;
+  return false;
+}
+
 /**
- * Tự động bóc tách tối đa các file văn bản / code / kịch bản / prompt / phụ đề từ câu trả lời hoặc lịch sử chat của AI.
- * Hỗ trợ cả 3 kiểu:
- * 1) Khối chuẩn `=== FILE: duong-dan/ten-file.ext === ... === END FILE ===`
- * 2) Khối code có tên file trên dòng mở ```lang path/to/file.ext hoặc ```path/to/file.ext
- * 3) Dòng tiêu đề / in đậm tên file ngay phía trên khối ```...``` (VD: `### kich-ban/tap-1.md` hoặc `**src/app.js**`)
+ * Nhận diện các hậu tố đánh số bản sửa đổi của cùng 1 file (VD: `tap-1 (1).md`, `tap-1 (2).md`, `tap-1_v1.md`, `tap-1-v10.md`)
+ * mà KHÔNG làm gộp nhầm các tập khác nhau như `tap-1.md` và `tap-2.md`.
+ * Trả về { canonicalPath, rev } (rev = 0 cho file gốc không hậu tố, > 0 cho bản sửa đổi).
+ */
+export function parseRevisionPath(relPath) {
+  const clean = cleanRelPath(relPath);
+  if (!clean) return null;
+  const dir = path.posix.dirname(clean);
+  const base = path.posix.basename(clean);
+  const ext = path.posix.extname(base);
+  const stem = base.slice(0, base.length - ext.length);
+
+  // Kiểu trình duyệt tải trùng: "kich-ban (1).md", "kich-ban (2).md"
+  let m = stem.match(/^(.+?)\s+\((\d+)\)$/);
+  if (m) {
+    const canonBase = `${m[1].trim()}${ext}`;
+    return { canonicalPath: dir === '.' ? canonBase : `${dir}/${canonBase}`, rev: Number(m[2]) };
+  }
+  // Kiểu đánh version rõ ràng: "kich-ban_v1.md", "kich-ban-v10.md", "kich-ban_rev3.md", "kich-ban_ver2.md"
+  m = stem.match(/^(.+?)[-_](?:v|ver|rev|lan|sua-lan)[-_]?(\d+)$/i);
+  if (m) {
+    const canonBase = `${m[1]}${ext}`;
+    return { canonicalPath: dir === '.' ? canonBase : `${dir}/${canonBase}`, rev: Number(m[2]) };
+  }
+  // Kiểu hậu tố chốt cuối: "kich-ban_final.md", "kich-ban-chot.md" -> ưu tiên cao hơn các bản v1..v9
+  m = stem.match(/^(.+?)[-_](?:final|chot|moi-nhat|latest)$/i);
+  if (m) {
+    const canonBase = `${m[1]}${ext}`;
+    return { canonicalPath: dir === '.' ? canonBase : `${dir}/${canonBase}`, rev: 1_000_000 };
+  }
+  return { canonicalPath: clean, rev: 0 };
+}
+
+/**
+ * Chắt lọc các file văn bản / code / kịch bản / prompt quan trọng và MỚI NHẤT từ nội dung AI.
+ * - Nếu cùng một file xuất hiện nhiều lần trong cuộc trò chuyện (sửa 5–10 lần): luôn lấy BẢN CUỐI CÙNG (mới nhất).
+ * - Nếu có các bản đánh số version (`_v1`, `_v2`, `(1)`, `(2)`, `_final`): gộp về 1 tên chuẩn và chỉ giữ bản mới nhất.
+ * - Tự động bỏ qua các file nháp cũ, file rác, log, file đánh dấu lỗi (`_old`, `_draft`, `_loi`, `.bak`, `.log`…).
  */
 export function extractFilesFromMarkdown(text) {
   const src = String(text || '');
-  const map = new Map();
+  const explicitMap = new Map(); // canonicalPath -> { path, content, rev, order }
+  let order = 0;
 
-  // 1) Khối === FILE: path === ... === END FILE ===
+  const putCandidate = (map, rawPath, content) => {
+    const rel = cleanRelPath(rawPath);
+    if (!rel || isJunkOrObsoletePath(rel) || !content || !content.trim()) return;
+    const { canonicalPath, rev } = parseRevisionPath(rel);
+    const prev = map.get(canonicalPath);
+    // Lấy bản có số rev cao hơn, hoặc nếu cùng rev (cùng tên file sửa nhiều lần theo thời gian chat) thì bản xuất hiện SAU thắng!
+    if (!prev || rev >= prev.rev) {
+      map.set(canonicalPath, { path: canonicalPath, content, rev, order: ++order });
+    }
+  };
+
+  // 1) Khối chuẩn === FILE: path === ... === END FILE === (ưu tiên cao nhất)
   const markerRe = /^===\s*FILE:\s*([^\n=]+?)\s*===\r?\n([\s\S]*?)^===\s*(?:END FILE|HẾT FILE|END)[^\n]*===/gim;
   let m;
   while ((m = markerRe.exec(src)) !== null) {
-    const rel = cleanRelPath(m[1]);
-    const content = m[2].replace(/\r?\n$/, '');
-    if (rel && content.trim()) map.set(rel, content);
+    putCandidate(explicitMap, m[1], m[2].replace(/\r?\n$/, ''));
   }
 
-  // 2) & 3) Khối fenced code ```...``` có kèm đường dẫn file ở dòng mở hoặc dòng tiêu đề ngay trước đó
+  // 2) & 3) Khối fenced code ```...``` có kèm đường dẫn file: lấy bản xuất hiện CUỐI CÙNG trong lịch sử chat
+  const fenceMap = new Map();
   const simpleFenceRe = /```([^\n`]*)\r?\n([\s\S]*?)```/g;
   while ((m = simpleFenceRe.exec(src)) !== null) {
     const info = String(m[1] || '').trim();
@@ -96,12 +163,16 @@ export function extractFilesFromMarkdown(text) {
     }
 
     const picked = infoPath || abovePath;
-    if (picked && !map.has(picked)) {
-      map.set(picked, body.replace(/\r?\n$/, ''));
+    if (picked) {
+      putCandidate(fenceMap, picked, body.replace(/\r?\n$/, ''));
     }
   }
 
-  return [...map.entries()].map(([relPath, content]) => ({ path: relPath, content }));
+  // Gộp: nếu đã có khối === FILE: ... === tường minh cho file đó thì ưu tiên, còn lại lấy bản chốt cuối từ khối code
+  const merged = new Map(fenceMap);
+  for (const [k, v] of explicitMap) merged.set(k, v);
+
+  return [...merged.values()].map(({ path: relPath, content }) => ({ path: relPath, content }));
 }
 
 /** Đảm bảo dự án có thư mục làm việc trên máy để chứa file rút trích (tự tạo nếu cần). */
@@ -135,15 +206,21 @@ function uniqueDestPath(destFile) {
   return path.join(dir, `${stem}-${i}${ext}`);
 }
 
-/** Ghi danh sách file văn bản/code/kịch bản rút trích được vào thư mục dự án (và bản sao nhỏ vào bộ nhớ dự án). */
+/** Ghi danh sách file văn bản/code/kịch bản rút trích được vào thư mục dự án (chắt lọc bản mới nhất, bỏ nháp/lỗi). */
 export function writeExtractedFiles(projectId, files = [], { autoCreateWorkdir = true, parentDir = null } = {}) {
-  const valid = [];
+  const dedup = new Map();
   for (const f of files || []) {
     if (!f || typeof f !== 'object') continue;
     const rel = cleanRelPath(f.path);
     const content = typeof f.content === 'string' ? f.content : '';
-    if (rel && content.length > 0) valid.push({ path: rel, content });
+    if (!rel || isJunkOrObsoletePath(rel) || !content.trim()) continue;
+    const { canonicalPath, rev } = parseRevisionPath(rel);
+    const prev = dedup.get(canonicalPath);
+    if (!prev || rev >= prev.rev) {
+      dedup.set(canonicalPath, { path: canonicalPath, content, rev });
+    }
   }
+  const valid = [...dedup.values()];
   if (!valid.length) return { written: [], workdir: getProject(projectId)?.workdir || null };
 
   const p = ensureProjectWorkdir(projectId, { autoCreate: autoCreateWorkdir, parentDir });
@@ -152,7 +229,6 @@ export function writeExtractedFiles(projectId, files = [], { autoCreateWorkdir =
     if (p.workdir) {
       let target = path.resolve(p.workdir, item.path);
       if (!target.startsWith(path.resolve(p.workdir) + path.sep)) continue;
-      // Không ghi đè làm mất code cũ nếu file đã tồn tại với nội dung khác: lưu sang nhánh imported-from-ai/
       if (fs.existsSync(target)) {
         try {
           const cur = fs.readFileSync(target, 'utf8');
@@ -169,7 +245,6 @@ export function writeExtractedFiles(projectId, files = [], { autoCreateWorkdir =
       fs.writeFileSync(target, item.content.endsWith('\n') ? item.content : item.content + '\n', 'utf8');
       written.push(path.relative(p.workdir, target));
     }
-    // Lưu thêm vào bộ nhớ nội bộ của dự án nếu file nhỏ (< 200KB) để mang đi dán sang AI khác dễ dàng
     if (Buffer.byteLength(item.content, 'utf8') <= 200_000) {
       try { saveProjectFile(p.id, item.path, item.content); } catch { /* bỏ qua */ }
     }
@@ -178,26 +253,37 @@ export function writeExtractedFiles(projectId, files = [], { autoCreateWorkdir =
   return { written, workdir: p.workdir };
 }
 
-const SKIP_IMPORT_NAMES = new Set(['.DS_Store', '__MACOSX', 'Thumbs.db', 'node_modules', '.git']);
-
-function copyDirClean(srcDir, dstRoot, imported) {
+function copyDirClean(srcDir, dstRoot, imported, relPrefix = '') {
+  // Thu thập file cùng cấp để nếu có nhiều bản sửa đổi (v1, v2, (1), (2)) thì chỉ giữ bản mới nhất
+  const fileCandidates = new Map();
   for (const e of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    if (SKIP_IMPORT_NAMES.has(e.name)) continue;
+    if (JUNK_DIRS.has(e.name) || e.name.startsWith('.')) continue;
+    const rel = relPrefix ? `${relPrefix}/${e.name}` : e.name;
     const sFull = path.join(srcDir, e.name);
-    const dFull = path.join(dstRoot, e.name);
     if (e.isDirectory()) {
+      const dFull = path.join(dstRoot, e.name);
       fs.mkdirSync(dFull, { recursive: true });
-      copyDirClean(sFull, dFull, imported);
+      copyDirClean(sFull, dFull, imported, rel);
     } else if (e.isFile()) {
-      fs.mkdirSync(path.dirname(dFull), { recursive: true });
-      const finalDest = uniqueDestPath(dFull);
-      fs.copyFileSync(sFull, finalDest);
-      imported.push(finalDest);
+      if (isJunkOrObsoletePath(rel)) continue;
+      const { canonicalPath, rev } = parseRevisionPath(e.name);
+      const mtimeMs = fs.statSync(sFull).mtimeMs;
+      const prev = fileCandidates.get(canonicalPath);
+      if (!prev || rev > prev.rev || (rev === prev.rev && mtimeMs >= prev.mtimeMs)) {
+        fileCandidates.set(canonicalPath, { src: sFull, canonicalName: canonicalPath, rev, mtimeMs });
+      }
     }
+  }
+  for (const item of fileCandidates.values()) {
+    const dFull = path.join(dstRoot, item.canonicalName);
+    fs.mkdirSync(path.dirname(dFull), { recursive: true });
+    const finalDest = uniqueDestPath(dFull);
+    fs.copyFileSync(item.src, finalDest);
+    imported.push(finalDest);
   }
 }
 
-/** Giải nén an toàn một file .zip (chặn zip-slip ../, tự gỡ lớp thư mục bọc ngoài duy nhất nếu có). */
+/** Giải nén an toàn một file .zip (chặn zip-slip ../, lọc bỏ file rác/nháp, tự gỡ lớp thư mục bọc ngoài duy nhất). */
 function extractZipSafe(zipFile, dstRoot, imported) {
   const listOut = execFileSync('/usr/bin/unzip', ['-Z1', zipFile], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   for (const line of listOut.split('\n').map((l) => l.trim()).filter(Boolean)) {
@@ -208,7 +294,7 @@ function extractZipSafe(zipFile, dstRoot, imported) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nx-unzip-'));
   try {
     execFileSync('/usr/bin/unzip', ['-q', zipFile, '-d', tmp], { timeout: 60_000 });
-    const topEntries = fs.readdirSync(tmp, { withFileTypes: true }).filter((e) => !SKIP_IMPORT_NAMES.has(e.name));
+    const topEntries = fs.readdirSync(tmp, { withFileTypes: true }).filter((e) => !JUNK_DIRS.has(e.name) && !e.name.startsWith('.'));
     const sourceRoot = topEntries.length === 1 && topEntries[0].isDirectory()
       ? path.join(tmp, topEntries[0].name)
       : tmp;
@@ -219,8 +305,8 @@ function extractZipSafe(zipFile, dstRoot, imported) {
 }
 
 /**
- * Ghép các file bên ngoài (ảnh, video, âm thanh, PDF, file kịch bản, code, thư mục hoặc gói .zip tải từ AI online)
- * thẳng vào thư mục dự án trên máy.
+ * Ghép các file bên ngoài (ảnh, video, âm thanh, PDF, kịch bản, code, thư mục hoặc gói .zip tải từ AI online)
+ * thẳng vào thư mục dự án trên máy — tự loại bỏ file rác/nháp và gộp các bản tải trùng `(1)`, `(2)`, `_v1`, `_v2` về bản mới nhất.
  */
 export function ingestExternalFiles(projectId, sourcePaths = [], { autoCreateWorkdir = true, parentDir = null } = {}) {
   const cleanSources = (sourcePaths || []).map((x) => String(x || '').trim()).filter(Boolean);
@@ -231,6 +317,8 @@ export function ingestExternalFiles(projectId, sourcePaths = [], { autoCreateWor
   if (!dstRoot) throw new Error('Dự án chưa có thư mục đích để ghép file');
 
   const absImported = [];
+  const looseFiles = new Map(); // canonicalBase -> { src, canonicalName, rev, mtimeMs }
+
   for (const raw of cleanSources) {
     const src = path.resolve(raw);
     if (!fs.existsSync(src)) continue;
@@ -238,30 +326,40 @@ export function ingestExternalFiles(projectId, sourcePaths = [], { autoCreateWor
     if (st.isDirectory()) {
       copyDirClean(src, dstRoot, absImported);
     } else if (st.isFile()) {
+      const base = path.basename(src);
       if (src.toLowerCase().endsWith('.zip')) {
         extractZipSafe(src, dstRoot, absImported);
       } else {
-        const dest = uniqueDestPath(path.join(dstRoot, path.basename(src)));
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.copyFileSync(src, dest);
-        absImported.push(dest);
+        if (isJunkOrObsoletePath(base)) continue;
+        const { canonicalPath, rev } = parseRevisionPath(base);
+        const prev = looseFiles.get(canonicalPath);
+        if (!prev || rev > prev.rev || (rev === prev.rev && st.mtimeMs >= prev.mtimeMs)) {
+          looseFiles.set(canonicalPath, { src, canonicalName: canonicalPath, rev, mtimeMs: st.mtimeMs });
+        }
       }
     }
   }
 
+  for (const item of looseFiles.values()) {
+    const dest = uniqueDestPath(path.join(dstRoot, item.canonicalName));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(item.src, dest);
+    absImported.push(dest);
+  }
+
   const relImported = absImported.map((f) => path.relative(dstRoot, f));
   if (relImported.length) {
-    appendLog(p.id, `Đã ghép ${relImported.length} file từ bản online vào thư mục dự án`, 'NuaXospt');
+    appendLog(p.id, `Đã chắt lọc & ghép ${relImported.length} file mới nhất vào thư mục dự án`, 'NuaXospt');
     syncToWorkdir(p.id);
   }
   return { imported: relImported, workdir: dstRoot };
 }
 
-/** Quét nhanh thư mục ~/Downloads để gợi ý các file (ảnh, video, .zip, kịch bản, code…) bạn vừa tải từ AI online xuống. */
+/** Quét thư mục ~/Downloads: tự bỏ file rác/nháp và nếu 1 file tải nhiều lần `(1)`, `(2)` thì chỉ gợi ý bản mới nhất. */
 export function scanRecentDownloads({ downloadsDir = path.join(userHome(), 'Downloads'), limit = 25, maxAgeHours = 72 } = {}) {
   if (!fs.existsSync(downloadsDir)) return [];
   const cutoff = Date.now() - maxAgeHours * 3600_000;
-  const out = [];
+  const dedup = new Map();
   let entries = [];
   try {
     entries = fs.readdirSync(downloadsDir, { withFileTypes: true });
@@ -269,58 +367,68 @@ export function scanRecentDownloads({ downloadsDir = path.join(userHome(), 'Down
     return [];
   }
   for (const e of entries) {
-    if (e.name.startsWith('.') || e.name.endsWith('.crdownload') || e.name.endsWith('.download') || e.name.endsWith('.part')) continue;
+    if (e.name.startsWith('.') || isJunkOrObsoletePath(e.name)) continue;
     const full = path.join(downloadsDir, e.name);
     try {
       const st = fs.statSync(full);
       if (!st.isFile() || st.mtimeMs < cutoff) continue;
-      out.push({
-        path: full,
-        name: e.name,
-        size: st.size,
-        mtime: new Date(st.mtimeMs).toISOString(),
-        mtimeMs: st.mtimeMs,
-        isZip: e.name.toLowerCase().endsWith('.zip'),
-      });
+      const { canonicalPath, rev } = parseRevisionPath(e.name);
+      const prev = dedup.get(canonicalPath);
+      if (!prev || rev > prev.rev || (rev === prev.rev && st.mtimeMs >= prev.mtimeMs)) {
+        dedup.set(canonicalPath, {
+          path: full,
+          name: e.name,
+          canonicalName: canonicalPath,
+          rev,
+          size: st.size,
+          mtime: new Date(st.mtimeMs).toISOString(),
+          mtimeMs: st.mtimeMs,
+          isZip: e.name.toLowerCase().endsWith('.zip'),
+        });
+      }
     } catch { /* bỏ qua */ }
   }
-  return out
+  return [...dedup.values()]
     .sort((a, b) => b.mtimeMs - a.mtimeMs)
     .slice(0, limit)
-    .map(({ mtimeMs, ...rest }) => rest);
+    .map(({ mtimeMs, rev, ...rest }) => rest);
 }
 
-/** Lời nhắn gửi cho AI đang mở cuộc trò chuyện để nó tự nạp (MCP) hoặc xuất trọn gói dự án + toàn bộ file (dán tay). */
+/** Lời nhắn gửi cho AI đang mở cuộc trò chuyện: yêu cầu CHẮT LỌC chỉ lấy bản chốt mới nhất & quan trọng, bỏ nháp/lỗi. */
 export function importChatPrompt({ mode = 'mcp', targetProject = null, newName = '' } = {}) {
   const targetNote = targetProject
     ? `nhập vào dự án đang có "${targetProject.name}" (id: "${targetProject.id}")`
     : `tạo một dự án mới${newName ? ` tên "${newName}"` : ' (tự đặt tên ngắn gọn theo nội dung)'}`;
   if (mode === 'mcp') {
     return [
-      `Tôi muốn chuyển toàn bộ cuộc trò chuyện / dự án đang làm này vào NuaXospt (${targetNote}) kèm TỐI ĐA các file liên quan để ghép vào thư mục dự án trên máy.`,
-      `Hãy dùng công cụ nuaxospt, gọi \`import_session\` với đầy đủ thông tin:`,
+      `Tôi muốn chuyển dự án đang làm này vào NuaXospt (${targetNote}).`,
+      `Hãy dùng công cụ nuaxospt, gọi \`import_session\` với nguyên tắc CHẮT LỌC TINH GỌN:`,
       targetProject ? `- target_project: "${targetProject.id}"` : `- name: ${newName ? `"${newName}"` : '"<tên dự án ngắn gọn>"'}`,
       '- goal: mục tiêu chính; workdir: thư mục làm việc trên máy (nếu đã biết);',
       '- done: những gì đã xong; inProgress: việc đang làm dở; nextSteps: các bước tiếp theo theo thứ tự;',
-      '- decisions: quyết định đã chốt; triedFailed: cách đã thử nhưng không được; files: danh sách tên file;',
-      '- extracted_files: RẤT QUAN TRỌNG — hãy gom TỐI ĐA mọi file có giá trị trong cuộc trò chuyện / Artifacts / Canvas này (mã nguồn, kịch bản video, lời thoại, prompt tạo ảnh/video, phụ đề .srt, cấu hình, tài liệu…) thành mảng `[{ path: "duong-dan/ten-file.ext", content: "<nội dung đầy đủ nguyên văn>" }]` để NuaXospt ghi thẳng ra thư mục dự án.',
-      'Nếu có file nhị phân (ảnh, video, âm thanh, gói .zip) trên bản online không truyền qua chữ được, hãy liệt kê rõ tên file trong câu trả lời để tôi tải về và kéo vào NuaXospt.',
+      '- decisions: quyết định đã chốt; triedFailed: tóm tắt ngắn các cách thử bị lỗi để tránh lặp lại;',
+      '- extracted_files: CHỈ LẤY NHỮNG FILE QUAN TRỌNG VÀ ĐANG DÙNG THỰC TẾ (mã nguồn chính, kịch bản chốt, prompt chuẩn, phụ đề, cấu hình). Nếu 1 file đã sửa qua nhiều lần (5–10 bản), TUYỆT ĐỐI CHỈ LẤY DUY NHẤT 1 PHIÊN BẢN MỚI NHẤT ĐÃ CHỐT CUỐI CÙNG. KHÔNG lấy bản nháp cũ, file thừa hay đoạn code thử nghiệm bị lỗi.',
+      'Nếu có ảnh, video, âm thanh quan trọng cần tải tay từ bản online, chỉ liệt kê đúng những file bản chốt cuối cùng.',
     ].join('\n');
   }
   return [
-    'Tôi đang chuyển dự án trong cuộc trò chuyện này về ứng dụng quản lý dự án NuaXospt trên máy tính để làm tiếp.',
-    'Hãy xuất ĐẦY ĐỦ thông tin dự án VÀ TOÀN BỘ nội dung nguyên văn các file giá trị đã tạo/chốt trong cuộc trò chuyện này (code, kịch bản, lời thoại, prompt ảnh/video, phụ đề .srt, cấu hình, tài liệu…) theo đúng định dạng sau:',
+    'Tôi đang chuyển dự án trong cuộc trò chuyện này về NuaXospt trên máy tính để làm tiếp.',
+    'NGUYÊN TẮC BẮT BUỘC — CHẮT LỌC TINH GỌN, KHÔNG LẤY RÁC:',
+    '1. Nếu một kịch bản, mã nguồn hay prompt đã sửa qua nhiều lần trong cuộc trò chuyện: CHỈ xuất DUY NHẤT 1 phiên bản cập nhật MỚI NHẤT (bản chốt cuối cùng), bỏ hết các bản nháp cũ.',
+    '2. KHÔNG xuất các file thừa, file tạm, hay phương án thử nghiệm bị lỗi (những gì thử mà lỗi chỉ ghi tóm tắt 1 dòng vào mục "Đã thử nhưng không được").',
+    '',
+    'Hãy trả lời theo đúng định dạng sau:',
     '',
     HANDOFF_TEMPLATE.replace('<tên dự án>', newName || '<tên dự án ngắn gọn>'),
     '## Thư mục làm việc',
     '(đường dẫn trên máy nếu có, không thì để trống)',
-    '## File cần tải tay từ bản online',
-    '(liệt kê tên các ảnh, video, âm thanh, PDF hoặc gói .zip có trong cuộc trò chuyện để tôi bấm tải về máy; nếu có thể hãy gom thành 1 file .zip để tôi tải nhanh)',
+    '## File chốt cần tải tay từ bản online',
+    '(chỉ liệt kê tên các ảnh, video, âm thanh hoặc gói .zip QUAN TRỌNG & MỚI NHẤT cần giữ lại)',
     '',
-    'Sau đó, với MỖI file văn bản / code / kịch bản / prompt có giá trị trong dự án này, hãy xuất nguyên văn (không cắt bớt) theo đúng cặp thẻ sau để NuaXospt tự tách thành file thật trong thư mục dự án:',
+    'Sau đó, chỉ với những file văn bản / code / kịch bản / prompt QUAN TRỌNG NHẤT (bản chốt mới nhất), xuất nguyên văn theo đúng cặp thẻ:',
     '',
     '=== FILE: duong-dan/ten-file.ext ===',
-    '<nội dung đầy đủ của file>',
+    '<nội dung bản mới nhất đã chốt>',
     '=== END FILE ===',
   ].join('\n');
 }
@@ -432,6 +540,7 @@ export function importFromMarkdown({
   parentDir = null,
   autoCreateWorkdir = false,
   externalPaths = [],
+  excludedFiles = [],
   category = 'other',
   ownerAccountId = null,
   agent = 'Dán tay',
@@ -440,7 +549,10 @@ export function importFromMarkdown({
   if (!raw && (!externalPaths || !externalPaths.length)) {
     throw new Error('Hãy dán nội dung từ AI hoặc chọn ít nhất 1 file / gói .zip để nhập');
   }
-  const extracted = raw ? extractFilesFromMarkdown(raw) : [];
+  const excludedSet = new Set((excludedFiles || []).map((x) => cleanRelPath(x)).filter(Boolean));
+  const extracted = raw
+    ? extractFilesFromMarkdown(raw).filter((f) => !excludedSet.has(f.path))
+    : [];
   const cleanMd = raw ? stripFileBlocks(raw) : '';
   const titleMatch = cleanMd.match(/^#\s+(?:Bàn giao:\s*)?(.+)$/m);
   const parsedName = name || (titleMatch ? titleMatch[1].trim() : '') || `Dự án nhập ${new Date().toLocaleDateString('vi-VN')}`;

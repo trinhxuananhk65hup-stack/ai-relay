@@ -1046,14 +1046,33 @@ function historyAndDocsTab(body, p) {
   else docsTab(inner, p);
 }
 
-// ---------- 📥 Đưa dự án & toàn bộ file từ MỌI nguồn AI (Online / Desktop / AI mới bất kỳ) về NuaXospt ----------
+// ---------- 📥 Đưa dự án & chắt lọc file bản mới nhất từ MỌI nguồn AI về NuaXospt ----------
+function normalizePreviewPath(raw) {
+  let s = String(raw || '').trim().replace(/\\/g, '/').replace(/^[`"']+|[`"':]+$/g, '').replace(/^(?:\.\/|\/)+/, '');
+  if (!s) return null;
+  const parts = s.split('/').filter(Boolean);
+  const junkDirs = new Set(['.DS_Store', '__MACOSX', 'Thumbs.db', 'node_modules', '.git', 'dist', 'build', 'out', '.next', '.cache', 'coverage', '__pycache__', '.venv', 'venv', 'tmp', 'temp']);
+  if (parts.some((seg) => junkDirs.has(seg) || seg === '..')) return null;
+  const base = parts[parts.length - 1];
+  if (/\.(?:log|tmp|temp|bak|old|orig|rej|swp|swo|crdownload|download|part)$/i.test(base)) return null;
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const stem = base.slice(0, dot);
+  const ext = base.slice(dot);
+  if (/(?:^|[-_.])(?:old|bak|backup|draft|nhap|ban-nhap|loi|bi-loi|broken|failed|deprecated|obsolete|trash|temp|tmp)(?:[-_.]?\d*)?$/i.test(stem)) return null;
+  const dir = parts.slice(0, -1).join('/');
+  let m = stem.match(/^(.+?)\s+\((\d+)\)$/) || stem.match(/^(.+?)[-_](?:v|ver|rev|lan|sua-lan)[-_]?(\d+)$/i) || stem.match(/^(.+?)[-_](?:final|chot|moi-nhat|latest)$/i);
+  const canonBase = m ? `${m[1].trim()}${ext}` : base;
+  return dir ? `${dir}/${canonBase}` : canonBase;
+}
+
 function previewExtractedFileNames(text) {
   const src = String(text || '');
   const found = new Set();
   const markerRe = /^===\s*FILE:\s*([^\n=]+?)\s*===/gim;
   let m;
   while ((m = markerRe.exec(src)) !== null) {
-    const p = m[1].trim().replace(/^[`"']+|[`"':]+$/g, '');
+    const p = normalizePreviewPath(m[1]);
     if (p) found.add(p);
   }
   const simpleFenceRe = /```([^\n`]*)\r?\n[\s\S]*?```/g;
@@ -1062,7 +1081,8 @@ function previewExtractedFileNames(text) {
     const info = String(m[1] || '').trim();
     const tok = info.split(/[\s:]+/).find((t) => validExt.test(t));
     if (tok) {
-      found.add(tok);
+      const p = normalizePreviewPath(tok);
+      if (p) found.add(p);
       continue;
     }
     const prevLine = (src.slice(0, m.index).trimEnd().split(/\r?\n/).pop() || '')
@@ -1071,7 +1091,10 @@ function previewExtractedFileNames(text) {
       .replace(/[*`:]+$/g, '')
       .replace(/^[*`]+/g, '')
       .trim();
-    if (validExt.test(prevLine)) found.add(prevLine);
+    if (validExt.test(prevLine)) {
+      const p = normalizePreviewPath(prevLine);
+      if (p) found.add(p);
+    }
   }
   return [...found];
 }
@@ -1242,16 +1265,30 @@ async function importDialog(defaultTargetProjectId = null) {
       placeholder: `Dán câu trả lời từ ${sourceLabel} (hoặc copy thẳng nội dung kịch bản / code / cuộc trò chuyện) vào đây…`,
     });
     pasted.style.minHeight = '115px';
-    const detectedInfo = h('div', { class: 'small-text ok-text hidden', style: 'margin-top:4px' });
-    pasted.addEventListener('input', () => {
+    const excludedSet = new Set();
+    const detectedInfo = h('div', { class: 'small-text hidden', style: 'margin-top:6px' });
+    const redrawDetected = () => {
       const files = previewExtractedFileNames(pasted.value);
-      if (files.length) {
-        detectedInfo.classList.remove('hidden');
-        detectedInfo.textContent = `✓ Phát hiện ${files.length} file sẽ tự tách thẳng vào thư mục dự án: ${files.slice(0, 6).join(', ')}${files.length > 6 ? '…' : ''}`;
-      } else {
+      if (!files.length) {
         detectedInfo.classList.add('hidden');
+        fill(detectedInfo);
+        return;
       }
-    });
+      detectedInfo.classList.remove('hidden');
+      fill(detectedInfo,
+        h('div', { class: 'ok-text', style: 'margin-bottom:4px', text: `✓ Đã chắt lọc ${files.length} file bản mới nhất (tự gộp bản sửa nhiều lần & bỏ nháp/lỗi). Bỏ tick file nào bạn không muốn lấy:` }),
+        h('div', { class: 'chips' }, files.map((fp) => h('label', { class: 'inline check badge' },
+          h('input', {
+            type: 'checkbox',
+            checked: !excludedSet.has(fp),
+            onchange: (e) => {
+              if (e.target.checked) excludedSet.delete(fp);
+              else excludedSet.add(fp);
+            },
+          }),
+          ` ${fp}`))));
+    };
+    pasted.addEventListener('input', redrawDetected);
 
     const customNameInp = picked === 'custom-once' ? h('input', {
       type: 'text',
@@ -1265,22 +1302,22 @@ async function importDialog(defaultTargetProjectId = null) {
     return h('div', { class: 'panel' },
       customNameInp ? h('div', { style: 'margin-bottom:8px' }, h('label', {}, 'Tên nguồn AI mới / lạ'), customNameInp) : null,
       h('div', { class: 'row small-text', style: 'justify-content:space-between' },
-        h('span', {}, h('b', { text: 'Bước 1: ' }), `Lấy tóm tắt + toàn bộ file chữ (code, kịch bản, prompt…) từ ${sourceLabel}`),
+        h('span', {}, h('b', { text: 'Bước 1: ' }), `Chắt lọc tóm tắt & bản chốt mới nhất của các file quan trọng từ ${sourceLabel}`),
         h('div', { class: 'row' },
           appObj && (appObj.appName || appObj.url) ? h('button', {
             type: 'button',
             class: 'small',
             onclick: async () => {
               const r = await safe(() => R.sendImportPromptToApp({ appId: appObj.id, text: prompt }));
-              if (r?.ok) toast(`Đã gửi yêu cầu xuất dự án + file sang ${appObj.label}. Copy câu trả lời dán vào ô bên dưới nhé!`);
+              if (r?.ok) toast(`Đã gửi lệnh chắt lọc bản mới nhất sang ${appObj.label}. Copy câu trả lời dán vào ô bên dưới nhé!`);
               else toast('Đã sao chép câu lệnh — hãy mở chat AI online và dán Cmd+V.');
             },
           }, `💬 Gửi sang ${appObj.label}`) : null,
           h('button', {
             type: 'button',
             class: 'small',
-            onclick: () => R.copy(prompt || '').then(() => toast('Đã sao chép câu lệnh lấy dự án & toàn bộ file — dán Cmd+V vào chat AI đang mở!')),
-          }, '📋 Chép câu lệnh lấy toàn bộ file'))),
+            onclick: () => R.copy(prompt || '').then(() => toast('Đã sao chép câu lệnh chắt lọc bản mới nhất — dán Cmd+V vào chat AI đang mở!')),
+          }, '📋 Chép câu lệnh chắt lọc file'))),
       h('div', { style: 'margin-top:6px' }, pasted, detectedInfo),
       collector,
       h('div', { class: 'row', style: 'margin-top:10px' },
@@ -1296,18 +1333,19 @@ async function importDialog(defaultTargetProjectId = null) {
               workdir: workdirInp.value.trim() || null,
               autoCreateWorkdir: true,
               externalPaths: [...selectedExternalPaths],
+              excludedFiles: [...excludedSet],
               agent: agentLabel,
             }));
             if (p) {
               const totalFiles = (p.extractedCount || 0) + (p.importedCount || 0);
               toast(totalFiles
-                ? `Đã lưu dự án & ghép ${totalFiles} file vào thư mục ${p.workdir}`
+                ? `Đã lưu dự án & ghép ${totalFiles} file bản mới nhất vào ${p.workdir}`
                 : 'Đã lưu dự án vào NuaXospt');
               closeModal();
               go({ name: 'project', id: p.id, tab: 'overview' });
             }
           },
-        }, '✓ Tạo dự án & Ghép toàn bộ file vào thư mục')));
+        }, '✓ Tạo dự án & Ghép các file đã chọn')));
   };
 
   const renderBody = async () => {

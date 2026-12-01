@@ -155,3 +155,79 @@ export default function App() { return <h1>Phim AI</h1>; }
   assert.match(fs.readFileSync(path.join(p.workdir, 'src/helper.js'), 'utf8'), /ok = true/);
   assert.ok(fs.existsSync(path.join(p.workdir, '.nuaxospt', 'TIEN-DO.md')), 'đồng bộ luôn file tiến độ trong thư mục mới');
 });
+
+test('chắt lọc tinh gọn: file sửa 10 lần chỉ lấy bản thứ 10 mới nhất, gộp file tải trùng (1)/(2) và loại bỏ file nháp/lỗi/rác', () => {
+  const dlDir = fs.mkdtempSync(path.join(root, 'dl-revs-'));
+  const f0 = path.join(dlDir, 'poster.png');
+  const f1 = path.join(dlDir, 'poster (1).png');
+  const f2 = path.join(dlDir, 'poster (2).png');
+  const junk = path.join(dlDir, 'poster_draft.png');
+  fs.writeFileSync(f0, 'VER_0');
+  fs.writeFileSync(f1, 'VER_1');
+  fs.writeFileSync(f2, 'VER_2_MOI_NHAT');
+  fs.writeFileSync(junk, 'NHAP_CU');
+
+  // Quét Downloads: chỉ gợi ý duy nhất bản mới nhất poster (2).png, bỏ qua nháp và bản cũ
+  const scanned = importer.scanRecentDownloads({ downloadsDir: dlDir });
+  assert.equal(scanned.length, 1);
+  assert.equal(scanned[0].name, 'poster (2).png');
+
+  // Giả lập lịch sử chat sửa kịch bản 10 lần liên tiếp + các file nháp, lỗi, log thừa
+  const tenRevisions = Array.from({ length: 10 }, (_, idx) =>
+    `### kich-ban/tap-1.md\n\`\`\`markdown\nBản kịch bản sửa lần ${idx + 1}\n\`\`\``
+  ).join('\n\n');
+
+  const md = `# Bàn giao: Dự án chọn lọc bản chốt
+
+## Mục tiêu
+Chỉ giữ bản cuối cùng sạch sẽ
+
+${tenRevisions}
+
+=== FILE: src/engine_v1.js ===
+export const ver = 1;
+=== END FILE ===
+
+=== FILE: src/engine_v2.js ===
+export const ver = 2;
+=== END FILE ===
+
+=== FILE: src/thu-nghiem_loi.js ===
+throw new Error('file thu nghiem bi loi');
+=== END FILE ===
+
+=== FILE: kich-ban/tap-1_draft.md ===
+nháp bỏ đi
+=== END FILE ===
+
+=== FILE: debug.log ===
+error stack trace
+=== END FILE ===
+
+=== FILE: extra/khong-can.txt ===
+người dùng bỏ tick file này
+=== END FILE ===
+`;
+
+  const p = importer.importFromMarkdown({
+    text: md,
+    autoCreateWorkdir: true,
+    externalPaths: [f0, f1, f2, junk],
+    excludedFiles: ['extra/khong-can.txt'],
+    agent: 'Claude Online',
+  });
+
+  // Chỉ giữ đúng 2 file văn bản chốt (kich-ban/tap-1.md bản lần 10 + src/engine.js bản v2) và 1 ảnh poster.png bản mới nhất
+  assert.equal(p.extractedCount, 2);
+  assert.equal(p.importedCount, 1);
+  assert.match(fs.readFileSync(path.join(p.workdir, 'kich-ban/tap-1.md'), 'utf8'), /sửa lần 10/);
+  assert.doesNotMatch(fs.readFileSync(path.join(p.workdir, 'kich-ban/tap-1.md'), 'utf8'), /sửa lần 1\b/);
+  assert.match(fs.readFileSync(path.join(p.workdir, 'src/engine.js'), 'utf8'), /ver = 2/);
+  assert.equal(fs.readFileSync(path.join(p.workdir, 'poster.png'), 'utf8'), 'VER_2_MOI_NHAT');
+
+  // Các file lỗi, nháp, log và file người dùng bỏ tick hoàn toàn không xuất hiện trong thư mục dự án
+  assert.equal(fs.existsSync(path.join(p.workdir, 'src/thu-nghiem_loi.js')), false);
+  assert.equal(fs.existsSync(path.join(p.workdir, 'kich-ban/tap-1_draft.md')), false);
+  assert.equal(fs.existsSync(path.join(p.workdir, 'debug.log')), false);
+  assert.equal(fs.existsSync(path.join(p.workdir, 'extra/khong-can.txt')), false);
+});
