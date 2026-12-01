@@ -144,6 +144,15 @@ const handlers = {
   runDailyNow: () => handoff.runDaily({ force: true }),
   autoSaveNow: () => runAutoSave(true),
   setLinks: ({ id, ids }) => store.setLinks(id, ids),
+  setNearLimit: ({ id, on }) => {
+    const acc = store.setAccountNearLimit(id, on);
+    // Nhắc ngay AI đang làm (nếu cuộc trò chuyện đang mở) bằng một lời nhắn ngắn để dán.
+    const prompt = on
+      ? `${store.NEAR_LIMIT_RULE} Nếu đang làm dự án trong NuaXospt mà chưa gọi get_project_context thì gọi ngay để biết id dự án.`
+      : '';
+    if (prompt) clipboard.writeText(prompt);
+    return { account: acc, prompt };
+  },
   openShared: () => shell.openPath(store.sharedNotesPath()),
 };
 

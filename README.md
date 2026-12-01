@@ -28,7 +28,8 @@ Mỗi dự án có một **thư mục bộ nhớ trên máy bạn**. Khi bạn c
 
 | Thời điểm | Cách làm | Tốn token |
 |---|---|---|
-| Từ 95% gói trở đi (chỉnh được) | **Tự động, không cần bấm.** Với Codex, app đọc % đã dùng trên máy; với Claude Code, app bật khi Claude Code báo sắp hết lượt. Từ lúc đó, cứ 2 phút app lưu lại các dự án có lời nhắn mới (dựng từ lịch sử trên máy, kèm danh sách file đã sửa). Với Claude Desktop và ChatGPT, app không đọc được mức dùng, bạn bấm **Bàn giao ngay** khi thấy cảnh báo | 0 |
+| Từ 95% gói trở đi (chỉnh được) | **Tự động, không cần bấm.** Với Codex, app đọc % đã dùng trên máy; với Claude Code, app bật khi Claude Code báo sắp hết lượt. Từ lúc đó, cứ 2 phút app lưu lại các dự án có lời nhắn mới (dựng từ lịch sử trên máy, kèm danh sách file đã sửa). Với ChatGPT, app không đọc được mức dùng, bạn bấm **Bàn giao ngay** khi thấy cảnh báo | 0 |
+| Claude (Desktop hoặc Code) tới 95% | Claude không ghi phần trăm đã dùng ra máy, nên khi thấy Claude báo 95% (Cài đặt → Usage), bạn bấm nút **Đã tới 95%?** trên cột tài khoản đó, chỉ một lần. Từ lúc đó, Claude tự ghi bản bàn giao ngắn sau mỗi bước lớn qua cầu nối. Với Claude Code, app còn tự lưu thêm từ lịch sử trên máy. Khi gói được làm mới, bấm lại nút để tắt | Vài trăm token mỗi bước, chỉ trong giai đoạn cuối gói |
 | Giờ cố định mỗi ngày (mặc định 21:00) | App tự chụp lại thư mục dự án và lịch sử Claude Code/Codex trên máy. Không gọi AI | 0 |
 | Khi bạn chuyển dự án | AI trên A viết bàn giao trước khi chuyển | Khoảng 1 đến 3 nghìn token |
 

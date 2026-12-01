@@ -130,6 +130,13 @@ function column(a) {
       const ok = S.integrations[a.kind]?.installed;
       meta.push(h('span', { class: 'badge ' + (ok ? 'ok' : 'warn'), text: ok ? 'Đã cài cầu nối' : 'Chưa cài cầu nối' }));
     }
+    if (a.kind === 'claude-desktop' || a.kind === 'claude-code') {
+      meta.push(h('button', {
+        class: 'small ' + (a.nearLimit ? 'primary' : ''),
+        title: a.nearLimit ? 'Bấm để tắt chế độ gần hết gói' : 'Bấm khi Claude báo đã dùng 95% gói',
+        onclick: () => toggleNearLimit(a),
+      }, a.nearLimit ? `Đã tới 95% · ${ago(a.nearLimitSince)}` : 'Đã tới 95%?'));
+    }
     if (a.kind === 'codex' && S.usage?.codex) {
       const pct = Math.round(S.usage.codex.maxPercent);
       meta.push(h('span', { class: 'badge ' + (S.usage.codex.nearLimit ? 'warn' : ''), text: `Đã dùng ${pct}%` }));
@@ -189,6 +196,26 @@ function card(p) {
   });
   el.addEventListener('dragend', () => el.classList.remove('dragging'));
   return el;
+}
+
+// ---------- chế độ gần hết gói (Claude) ----------
+async function toggleNearLimit(a) {
+  const r = await safe(() => R.setNearLimit({ id: a.id, on: !a.nearLimit }));
+  if (!r) return;
+  await refresh();
+  if (!r.prompt) {
+    toast(`Đã tắt chế độ gần hết gói cho ${a.name}`);
+    return;
+  }
+  openModal(`${a.name}: đã tới 95%`, [
+    h('p', {}, 'Từ giờ, Claude sẽ tự ghi một bản bàn giao ngắn sau mỗi bước lớn cho các dự án của tài khoản này (tốn vài trăm token mỗi lần).'),
+    h('p', {}, 'Nếu đang có cuộc trò chuyện mở, hãy dán lời nhắn sau vào đó (đã sao chép sẵn) để Claude áp dụng ngay:'),
+    h('pre', { class: 'prompt', text: r.prompt }),
+    h('p', { class: 'muted small-text', text: 'Cuộc trò chuyện mới sẽ tự biết qua cầu nối, không cần dán. Khi gói được làm mới, bấm lại nút để tắt.' }),
+  ], [
+    h('button', { onclick: () => R.openAiApp('claude-desktop') }, 'Mở Claude'),
+    h('button', { class: 'primary', onclick: closeModal }, 'Xong'),
+  ]);
 }
 
 // ---------- tài khoản ----------

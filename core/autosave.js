@@ -1,7 +1,7 @@
 // Tự lưu liên tục khi gói sắp hết (mặc định từ 95%). Không gọi AI, không tốn token:
 // dựng lại bản tóm tắt từ lịch sử Claude Code/Codex trên máy mỗi khi có lời nhắn mới.
 import fs from 'node:fs';
-import { listProjects, loadConfig, projectPaths, appendLog, getProject, today } from './store.js';
+import { listProjects, listAccounts, loadConfig, projectPaths, appendLog, getProject, today } from './store.js';
 import { latestSessionsFor, usageStatus } from './sessions.js';
 import { buildAutoDigest } from './handoff.js';
 
@@ -24,6 +24,8 @@ export function autoSaveTick({ force = false } = {}) {
   const reasons = [];
   if (usage.codex?.nearLimit) reasons.push(`Codex đã dùng ${Math.round(usage.codex.maxPercent)}%`);
   if (usage.claudeCode?.nearLimit) reasons.push('Claude Code báo sắp hết lượt');
+  const flagged = listAccounts().filter((a) => a.nearLimit && (a.kind === 'claude-code' || a.kind === 'codex'));
+  if (flagged.length) reasons.push(`${flagged.map((a) => a.name).join(', ')} đã tới 95%`);
   const active = force || reasons.length > 0;
   const saved = [];
   if (active) {

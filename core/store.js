@@ -130,6 +130,26 @@ export function updateAccount(id, patch) {
   return acc;
 }
 
+export const NEAR_LIMIT_RULE =
+  'TÀI KHOẢN NÀY ĐÃ DÙNG TỚI KHOẢNG 95% GÓI. Từ giờ, sau mỗi bước lớn (xong một phần việc, chốt một quyết định, tạo/sửa file quan trọng), hãy gọi write_handoff với bản bàn giao NGẮN GỌN (vài gạch đầu dòng mỗi mục) để nếu bị cắt giữa chừng thì tài khoản khác làm tiếp được ngay.';
+
+/** Bật/tắt chế độ "Đã tới 95%" cho một tài khoản (người dùng tự gạt khi thấy Claude báo mức dùng). */
+export function setAccountNearLimit(id, on) {
+  const cfg = loadConfig();
+  const acc = cfg.accounts.find((a) => a.id === id);
+  if (!acc) throw new Error(`Không tìm thấy tài khoản ${id}`);
+  acc.nearLimit = !!on;
+  acc.nearLimitSince = on ? now() : null;
+  saveConfig(cfg);
+  return acc;
+}
+
+/** Dự án đang thuộc tài khoản ở chế độ gần hết gói? */
+export function projectNearLimit(id) {
+  const p = getProject(id);
+  return !!getAccount(p?.ownerAccountId)?.nearLimit;
+}
+
 export function removeAccount(id) {
   const cfg = loadConfig();
   cfg.accounts = cfg.accounts.filter((a) => a.id !== id);

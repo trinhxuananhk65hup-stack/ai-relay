@@ -9,12 +9,15 @@ import { projectContextForAgent } from '../core/handoff.js';
 
 const INSTRUCTIONS = `NuaXospt lưu bộ nhớ dự án trên máy người dùng để nhiều tài khoản/ứng dụng AI làm tiếp cùng một dự án.
 - Khi người dùng nói "tiếp tục dự án X" hoặc nhắc tới một dự án: gọi get_project_context, tóm tắt hiện trạng, chờ xác nhận rồi mới làm.
-- KHÔNG ghi liên tục trong lúc làm (để tiết kiệm lượt dùng). Chỉ gọi write_handoff khi: người dùng yêu cầu bàn giao/chuyển tài khoản, hoặc bạn thấy cảnh báo sắp hết lượt dùng/sắp chạm giới hạn phiên.
+- KHÔNG ghi liên tục trong lúc làm (để tiết kiệm lượt dùng), TRỪ KHI ngữ cảnh dự án báo tài khoản đã tới khoảng 95% gói: khi đó gọi write_handoff ngắn gọn sau mỗi bước lớn. Chỉ gọi write_handoff khi: người dùng yêu cầu bàn giao/chuyển tài khoản, hoặc bạn thấy cảnh báo sắp hết lượt dùng/sắp chạm giới hạn phiên.
 - Bản bàn giao phải đủ để AI khác làm tiếp mà không cần đọc lại cuộc trò chuyện: ghi cụ thể tên file, thông số, việc đang dở, và những cách đã thử thất bại.
 - Cần thông tin từ dự án khác: get_project_context với id dự án đó, hoặc search_projects. Dự án đã liên kết tự hiện phần tóm tắt.
 - Nội dung quan trọng chưa nằm trong file nào (kịch bản, prompt, code) thì lưu bằng save_file trước khi bàn giao.`;
 
 const ok = (text) => ({ content: [{ type: 'text', text }] });
+// Nhắc lại quy tắc gần hết gói trong mọi câu trả lời liên quan tới dự án đó.
+const okFor = (projectId, text) =>
+  ok(store.projectNearLimit(projectId) ? `${text}\n\n⚠️ ${store.NEAR_LIMIT_RULE}` : text);
 const fail = (e) => ({ content: [{ type: 'text', text: `Lỗi: ${e.message || e}` }], isError: true });
 const wrap = (fn) => async (args) => {
   try {
@@ -82,7 +85,7 @@ export function createServer() {
       const pending = updated.pendingHandoff
         ? ` Dự án đang chờ chuyển sang "${store.getAccount(updated.pendingHandoff.toAccountId)?.name || '?'}"; người dùng sẽ hoàn tất trong app NuaXospt.`
         : '';
-      return ok(`Đã ghi bàn giao cho "${p.name}" vào ${store.projectPaths(p.id).state}.${pending}`);
+      return okFor(p.id, `Đã ghi bàn giao cho "${p.name}" vào ${store.projectPaths(p.id).state}.${pending}`);
     }),
   );
 
@@ -113,7 +116,7 @@ export function createServer() {
       const p = store.requireProject(project);
       const full = store.saveProjectFile(p.id, rel, content);
       store.appendLog(p.id, `Lưu file ${rel}`, 'AI');
-      return ok(`Đã lưu ${full}`);
+      return okFor(p.id, `Đã lưu ${full}`);
     }),
   );
 
@@ -137,7 +140,7 @@ export function createServer() {
       if (kind === 'decision') store.addDecisions(p.id, { decisions: [text] });
       else if (kind === 'tried_failed') store.addDecisions(p.id, { triedFailed: [text] });
       else store.appendLog(p.id, text, 'AI');
-      return ok('Đã ghi.');
+      return okFor(p.id, 'Đã ghi.');
     }),
   );
 

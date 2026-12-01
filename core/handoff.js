@@ -18,7 +18,7 @@ import {
   ensureDir,
 } from './store.js';
 import { latestSessionsFor, sessionToMarkdown } from './sessions.js';
-import { markAutoSave, linkedProjects, readSharedNotes } from './store.js';
+import { markAutoSave, linkedProjects, readSharedNotes, NEAR_LIMIT_RULE } from './store.js';
 
 export const HANDOFF_TEMPLATE = `# Bàn giao: <tên dự án>
 
@@ -187,6 +187,7 @@ export function projectContextForAgent(projectId, { includeDigest = true, logLin
   const out = [
     `# Ngữ cảnh dự án "${p.name}" (id: ${p.id})`,
     '',
+    owner?.nearLimit ? `> ⚠️ ${NEAR_LIMIT_RULE}` : '',
     `Tài khoản đang phụ trách: ${owner ? owner.name : 'chưa gán'}. Bàn giao gần nhất: ${p.lastHandoffAt || 'chưa có'}.`,
     `Thư mục bộ nhớ: ${p.dir}`,
     p.workdir ? `Thư mục làm việc: ${p.workdir}` : '',
@@ -213,7 +214,9 @@ export function projectContextForAgent(projectId, { includeDigest = true, logLin
     files.length ? files.map((f) => `- files/${f.path} (${f.size} byte)`).join('\n') : '(chưa có)',
     '',
     'Hướng dẫn: tóm tắt hiện trạng cho người dùng và chờ xác nhận trước khi làm tiếp. Không lặp lại các cách đã thử thất bại.',
-    'Chỉ gọi write_handoff khi người dùng yêu cầu bàn giao hoặc khi bạn thấy cảnh báo sắp hết lượt dùng.',
+    owner?.nearLimit
+      ? 'Tài khoản đang ở chế độ gần hết gói: gọi write_handoff ngắn gọn sau mỗi bước lớn.'
+      : 'Chỉ gọi write_handoff khi người dùng yêu cầu bàn giao hoặc khi bạn thấy cảnh báo sắp hết lượt dùng.',
     'Cần thông tin từ dự án khác: gọi get_project_context với id dự án đó, hoặc search_projects để tìm.',
   );
   return out.filter((x) => x !== '').join('\n');

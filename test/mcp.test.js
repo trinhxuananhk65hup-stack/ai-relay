@@ -64,3 +64,13 @@ test('liên kết và tìm giữa các dự án qua MCP', async () => {
   assert.match((await call('search_projects', { query: 'mau chinh cam' })).text, /thuong-hieu/);
   assert.match((await call('get_project_context', { project: 'phim-hoat-hinh-ngan' })).text, /Dự án liên quan[\s\S]*Thương hiệu/);
 });
+
+test('chế độ gần hết gói được nhắc lại trong câu trả lời của cầu nối', async () => {
+  const store = await import('../core/store.js');
+  store.addAccount({ name: 'Claude Max', kind: 'claude-desktop' });
+  store.updateProject('phim-hoat-hinh-ngan', { ownerAccountId: 'claude-max' });
+  assert.doesNotMatch((await call('add_note', { project: 'phim-hoat-hinh-ngan', text: 'x' })).text, /95%/);
+  store.setAccountNearLimit('claude-max', true);
+  assert.match((await call('add_note', { project: 'phim-hoat-hinh-ngan', text: 'y' })).text, /95% GÓI/);
+  assert.match((await call('get_project_context', { project: 'phim-hoat-hinh-ngan' })).text, /95% GÓI/);
+});
