@@ -18,7 +18,8 @@ import {
   ensureDir,
 } from './store.js';
 import { latestSessionsFor, sessionToMarkdown } from './sessions.js';
-import { markAutoSave, linkedProjects, readSharedNotes, NEAR_LIMIT_RULE } from './store.js';
+import { markAutoSave, linkedProjects, readSharedNotes, NEAR_LIMIT_RULE, ACTIVITY_STATES, PROJECT_CATEGORIES } from './store.js';
+import { tasksSummary } from './tasks.js';
 
 export const HANDOFF_TEMPLATE = `# Bàn giao: <tên dự án>
 
@@ -124,8 +125,15 @@ export function buildContextText(projectId, { logLines = 15 } = {}) {
   if (attach.length) {
     parts.push('', `=== File không chép được vào tin nhắn (ảnh, video, file lớn): ${attach.length} file, tôi sẽ kéo vào nếu bạn cần ===`, ...attach.map((f) => `- ${f.path}`));
   }
-  if (p.workdir) parts.push('', `Thư mục làm việc trên máy: ${p.workdir}`);
+  if (p.folders?.length) parts.push('', ...foldersLines(p).map((l) => l.replace(/^Thư mục/, 'Thư mục trên máy')));
+  const ts = tasksSummary(projectId);
+  if (ts) parts.push('', '=== Công việc (TASKS.md) ===', ts);
   return parts.join('\n');
+}
+
+/** Các dòng mô tả thư mục của dự án (thư mục chính trước). */
+function foldersLines(p) {
+  return (p.folders || []).map((f) => `Thư mục ${f.primary ? 'chính' : 'phụ'}${f.label ? ` (${f.label})` : ''}: ${f.path}`);
 }
 
 const TEXT_EXT = /\.(md|markdown|txt|json|ya?ml|toml|csv|tsv|srt|vtt|js|mjs|cjs|ts|tsx|jsx|py|sh|command|html|css|xml|sql|ini|env\.example)$/i;
@@ -217,7 +225,11 @@ export function projectContextForAgent(projectId, { includeDigest = true, logLin
     owner?.nearLimit ? `> ⚠️ ${NEAR_LIMIT_RULE}` : '',
     `Tài khoản đang phụ trách: ${owner ? owner.name : 'chưa gán'}. Bàn giao gần nhất: ${p.lastHandoffAt || 'chưa có'}.`,
     `Thư mục bộ nhớ: ${p.dir}`,
-    p.workdir ? `Thư mục làm việc: ${p.workdir}` : '',
+    `Trạng thái: ${ACTIVITY_STATES[p.state.state]} · Loại: ${PROJECT_CATEGORIES[p.category]}${p.deadline ? ` · Hạn chót: ${p.deadline}` : ''}`,
+    ...foldersLines(p),
+    '',
+    '## Công việc (TASKS.md)',
+    tasksSummary(projectId) || '(chưa có danh sách việc — có thể đề xuất bằng add_task)',
     '',
     '## PROJECT.md',
     docs.project.trim(),

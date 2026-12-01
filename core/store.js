@@ -247,6 +247,7 @@ function metaPath(id) {
 function saveMeta(id, meta) {
   const clean = { ...meta };
   delete clean.dir;
+  delete clean.state; // trạng thái hiện tại là suy ra (xem projectActivity), không lưu
   writeJson(metaPath(id), clean);
 }
 
@@ -276,10 +277,77 @@ export function listProjects() {
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
+// Trạng thái hoạt động TỰ ĐỘNG (giống phiên chat): không có trạng thái do người dùng đặt tay.
+//   working = AI đang làm · waiting = chờ bạn duyệt/phản hồi · done = vừa xong phiên, bạn chưa xem · idle = không có việc mới
+export const ACTIVITY_STATES = { working: 'Đang làm', waiting: 'Chờ bạn', done: 'Đã xong', idle: 'Không hoạt động' };
+export const PROJECT_CATEGORIES = { code: 'Lập trình', video: 'Video', other: 'Khác' };
+
+/** Chuẩn hoá danh sách thư mục: bỏ trùng, đúng một thư mục chính. */
+function cleanFolders(list) {
+  const out = [];
+  for (const f of list || []) {
+    const p = typeof f === 'string' ? f : f?.path;
+    if (!p || !String(p).trim()) continue;
+    const abs = path.resolve(String(p).trim());
+    if (out.some((x) => x.path === abs)) continue;
+    out.push({ path: abs, label: String((typeof f === 'object' && f.label) || '').trim(), primary: !!(typeof f === 'object' && f.primary) });
+  }
+  if (out.length && !out.some((f) => f.primary)) out[0].primary = true;
+  let seen = false;
+  for (const f of out) {
+    if (f.primary && seen) f.primary = false;
+    if (f.primary) seen = true;
+  }
+  return out;
+}
+
+/** Bổ sung các trường mới (v0.5) cho dự án tạo từ bản cũ, không ghi đè dữ liệu có sẵn. */
+function normalizeProject(meta) {
+  const m = { ...meta };
+  delete m.status; // bản 0.5 thử nghiệm có trạng thái đặt tay, nay bỏ
+  m.state = projectActivity(m); // m.activity = sự kiện gốc đã lưu; m.state = trạng thái hiển thị
+  if (!PROJECT_CATEGORIES[m.category]) m.category = 'other';
+  if (m.deadline === undefined) m.deadline = null;
+  if (!Array.isArray(m.aiQueue)) m.aiQueue = [];
+  // Bản cũ chỉ có một "workdir": coi đó là thư mục chính.
+  m.folders = cleanFolders(Array.isArray(m.folders) ? m.folders : m.workdir ? [{ path: m.workdir, label: 'Thư mục chính', primary: true }] : []);
+  m.workdir = m.folders.find((f) => f.primary)?.path || null;
+  return m;
+}
+
+/** Trạng thái hiện tại: suy ra từ yêu cầu chuyển đang chờ, còn lại theo sự kiện gần nhất. */
+function projectActivity(m) {
+  if (m.pendingHandoff) {
+    return { state: 'waiting', reason: m.pendingHandoff.writtenAt ? 'Đã có bàn giao, chờ bạn hoàn tất chuyển AI' : 'Đang chuyển AI, chờ bàn giao', at: m.pendingHandoff.requestedAt };
+  }
+  const a = m.activity && ACTIVITY_STATES[m.activity.state] ? m.activity : { state: 'idle', reason: '', at: m.updatedAt || null };
+  if (a.state === 'done' && a.seen) return { ...a, state: 'idle' };
+  return { state: a.state, reason: a.reason || '', at: a.at || null, seen: !!a.seen };
+}
+
+/** Ghi trạng thái hoạt động mới (do sự kiện: AI đọc dự án, AI bàn giao, việc con chờ duyệt…). */
+export function setActivity(id, state, reason = '') {
+  if (!ACTIVITY_STATES[state]) throw new Error(`Trạng thái không hợp lệ: ${state}`);
+  const meta = readJson(metaPath(id), null);
+  if (!meta) throw new Error(`Không tìm thấy dự án ${id}`);
+  meta.activity = { state, reason, at: now(), seen: false };
+  saveMeta(id, meta);
+  return getProject(id);
+}
+
+/** Bạn đã mở xem dự án: "Đã xong" chuyển thành "Không hoạt động". */
+export function markProjectSeen(id) {
+  const meta = readJson(metaPath(id), null);
+  if (!meta?.activity || meta.activity.state !== 'done' || meta.activity.seen) return getProject(id);
+  meta.activity.seen = true;
+  saveMeta(id, meta);
+  return getProject(id);
+}
+
 export function getProject(id) {
   const meta = readJson(metaPath(id), null);
   if (!meta) return null;
-  return { ...meta, id, dir: projectDir(id) };
+  return { ...normalizeProject(meta), id, dir: projectDir(id) };
 }
 
 /** Tìm dự án theo id, tên, hoặc một phần tên (không phân biệt dấu). */
@@ -340,7 +408,7 @@ export function requireProject(query) {
   return p;
 }
 
-export function createProject({ name, goal = '', workdir = null, ownerAccountId = null, details = '' }) {
+export function createProject({ name, goal = '', workdir = null, folders = null, ownerAccountId = null, details = '', category = 'other', deadline = null }) {
   if (!name || !String(name).trim()) throw new Error('Cần đặt tên dự án');
   ensureDir(projectsDir());
   let id = slugify(name);
@@ -350,10 +418,15 @@ export function createProject({ name, goal = '', workdir = null, ownerAccountId 
   ensureDir(p.dir);
   ensureDir(p.files);
   ensureDir(p.transcripts);
-  const meta = {
+  const fl = cleanFolders(folders || (workdir ? [{ path: workdir, label: 'Thư mục chính', primary: true }] : []));
+  workdir = fl.find((f) => f.primary)?.path || null;
+  const meta = normalizeProject({
     name: String(name).trim(),
     goal: goal || '',
-    workdir: workdir || null,
+    workdir,
+    folders: fl,
+    category,
+    deadline,
     ownerAccountId,
     createdAt: now(),
     updatedAt: now(),
@@ -361,7 +434,7 @@ export function createProject({ name, goal = '', workdir = null, ownerAccountId 
     pendingHandoff: null,
     history: [],
     links: [],
-  };
+  });
   saveMeta(id, meta);
   fs.writeFileSync(
     p.project,
@@ -379,12 +452,49 @@ export function updateProject(id, patch) {
   const p = getProject(id);
   if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
   const next = { ...p };
-  for (const k of ['name', 'goal', 'workdir', 'ownerAccountId']) {
+  for (const k of ['name', 'goal', 'ownerAccountId', 'deadline', 'aiQueue']) {
     if (patch[k] !== undefined) next[k] = patch[k];
   }
+  if (patch.category !== undefined) {
+    if (!PROJECT_CATEGORIES[patch.category]) throw new Error(`Loại dự án không hợp lệ: ${patch.category}`);
+    next.category = patch.category;
+  }
+  if (next.deadline && !/^\d{4}-\d{2}-\d{2}$/.test(next.deadline)) throw new Error('Hạn chót phải có dạng YYYY-MM-DD');
+  if (patch.folders !== undefined) next.folders = cleanFolders(patch.folders);
+  else if (patch.workdir !== undefined && (patch.workdir ? path.resolve(patch.workdir) : null) !== next.workdir) {
+    // Mã cũ đổi "workdir" = đổi thư mục chính, giữ các thư mục phụ.
+    const rest = next.folders.filter((f) => !f.primary).map((f) => ({ ...f, primary: false }));
+    next.folders = cleanFolders(patch.workdir ? [{ path: patch.workdir, label: 'Thư mục chính', primary: true }, ...rest] : rest);
+  }
+  next.workdir = next.folders.find((f) => f.primary)?.path || null;
   next.updatedAt = now();
   saveMeta(id, next);
   return getProject(id);
+}
+
+/** Thêm thư mục trên máy vào dự án (không tạo, không sửa gì trên ổ đĩa). */
+export function addProjectFolder(id, { path: folderPath, label = '', primary = false }) {
+  const p = requireProject(id);
+  if (!folderPath) throw new Error('Cần chọn thư mục');
+  const abs = path.resolve(folderPath);
+  let folders = p.folders.filter((f) => f.path !== abs);
+  if (primary) folders = folders.map((f) => ({ ...f, primary: false }));
+  folders.push({ path: abs, label, primary });
+  return updateProject(p.id, { folders });
+}
+
+/** Gỡ thư mục khỏi danh sách của dự án. CHỈ gỡ khỏi danh sách, KHÔNG BAO GIỜ xoá thư mục trên máy. */
+export function removeProjectFolder(id, folderPath) {
+  const p = requireProject(id);
+  const abs = path.resolve(folderPath);
+  return updateProject(p.id, { folders: p.folders.filter((f) => f.path !== abs) });
+}
+
+export function setPrimaryFolder(id, folderPath) {
+  const p = requireProject(id);
+  const abs = path.resolve(folderPath);
+  if (!p.folders.some((f) => f.path === abs)) throw new Error('Thư mục này chưa được gắn vào dự án');
+  return updateProject(p.id, { folders: p.folders.map((f) => ({ ...f, primary: f.path === abs })) });
 }
 
 export function removeProject(id, { skipDisk = false } = {}) {
@@ -398,8 +508,12 @@ export function removeProject(id, { skipDisk = false } = {}) {
   if (!targetDir.startsWith(internalRoot)) {
     throw new Error('Chặn an toàn: chỉ được xoá dữ liệu nội bộ trong NuaXospt, không đụng thư mục bên ngoài');
   }
-  if (p.workdir && path.resolve(p.workdir) === targetDir) {
-    throw new Error('Chặn an toàn: không bao giờ xoá Thư mục làm việc của người dùng');
+  for (const f of p.folders || []) {
+    const fp = path.resolve(f.path);
+    // Chặn nếu xoá hồ sơ nội bộ sẽ kéo theo thư mục của người dùng (trùng hoặc nằm bên trong).
+    if (fp === targetDir || fp.startsWith(targetDir + path.sep)) {
+      throw new Error('Chặn an toàn: không bao giờ xoá Thư mục làm việc của người dùng');
+    }
   }
   if (!skipDisk) fs.rmSync(targetDir, { recursive: true, force: true });
   return { id: p.id, name: p.name, dir: targetDir, workdir: p.workdir || null };
@@ -473,7 +587,8 @@ export function writeHandoff(id, h, agent = 'AI') {
   fs.writeFileSync(p.state, renderHandoff(project, h, agent, at));
   addDecisions(id, { decisions: h.decisions || [], triedFailed: h.triedFailed || [] }, agent);
   appendLog(id, `Ghi bàn giao. ${h.summary || ''}`.trim(), agent);
-  return markHandoffWritten(id, at);
+  const r = markHandoffWritten(id, at);
+  return r.pendingHandoff ? r : setActivity(id, 'done', `${agent} đã bàn giao`);
 }
 
 /** Lưu bản bàn giao dán tay (ví dụ câu trả lời của ChatGPT). */
@@ -597,7 +712,7 @@ export function markResumeSent(id, { accountId, how }) {
   meta.lastResume = { at: now(), accountId: accountId || meta.ownerAccountId, how };
   saveMeta(id, meta);
   appendLog(id, `Gửi lời nhắn làm tiếp vào ${accName(meta.lastResume.accountId)} (${how})`, 'NuaXospt');
-  return getProject(id);
+  return setActivity(id, 'working', `${accName(meta.lastResume.accountId)} đang làm`);
 }
 
 export function markContextRead(id) {
@@ -605,6 +720,7 @@ export function markContextRead(id) {
   if (!meta) return;
   meta.lastContextReadAt = now();
   saveMeta(id, meta);
+  if (!meta.pendingHandoff) setActivity(id, 'working', `${accName(meta.ownerAccountId)} đang làm`);
 }
 
 export function markAutoSave(id) {

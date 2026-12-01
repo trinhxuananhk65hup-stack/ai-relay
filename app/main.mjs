@@ -11,6 +11,8 @@ import * as automation from '../core/automation.js';
 import * as integ from '../core/integrations.js';
 import { relayHome } from '../core/paths.js';
 import { autoSaveTick } from '../core/autosave.js';
+import * as tasks from '../core/tasks.js';
+import * as folders from '../core/folders.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 app.setName('NuaXospt');
@@ -165,12 +167,27 @@ function openAiApp(target) {
 
 function projectView(p) {
   const docs = store.readProjectDocs(p.id);
+  let t = { total: 0, done: 0, percent: 0, milestones: [] };
+  try {
+    t = tasks.listTasks(p.id);
+  } catch { /* bỏ qua */ }
   return {
     ...p,
     files: store.listProjectFiles(p.id).length,
     statePreview: docs.state.slice(0, 4000),
     digestNewer: handoff.isDigestNewer(p.id),
+    tasks: { total: t.total, done: t.done, percent: t.percent },
   };
+}
+
+/** Đường dẫn an toàn bên trong một thư mục đã gắn vào dự án (chặn thoát ra ngoài). */
+function folderPath(id, folder, rel = '') {
+  const p = store.requireProject(id);
+  const f = p.folders.find((x) => x.path === path.resolve(folder));
+  if (!f) throw new Error('Thư mục này không thuộc dự án');
+  const full = path.resolve(f.path, rel || '.');
+  if (full !== f.path && !full.startsWith(f.path + path.sep)) throw new Error('Đường dẫn nằm ngoài thư mục dự án');
+  return full;
 }
 
 function fullState() {
@@ -186,6 +203,8 @@ function fullState() {
     accounts: cfg.accounts.map((a) => ({ ...a, app: automation.appNameFor(a) || (a.kind === 'codex' ? 'Codex' : null) })),
     kinds: store.listApps(),
     projects: store.listProjects().map(projectView),
+    states: store.ACTIVITY_STATES,
+    categories: store.PROJECT_CATEGORIES,
     settings: {
       dailyTime: cfg.dailyTime,
       usageThreshold: cfg.usageThreshold,
@@ -316,6 +335,26 @@ const handlers = {
     return { account: acc, prompt };
   },
   openShared: () => shell.openPath(store.sharedNotesPath()),
+  // ---------- quản lý dự án (v0.5) ----------
+  markSeen: (id) => store.markProjectSeen(id),
+  listTasks: (id) => tasks.listTasks(id),
+  addTask: ({ id, text, milestone }) => tasks.addTask(id, text, { milestone }, 'Người dùng'),
+  setTaskDone: ({ id, n, done }) => tasks.setTaskDone(id, n, done, 'Người dùng'),
+  editTask: ({ id, n, text }) => tasks.editTask(id, n, text),
+  removeTask: ({ id, n }) => tasks.removeTask(id, n),
+  addMilestone: ({ id, title }) => tasks.addMilestone(id, title),
+  folderReport: (id) => folders.projectFolderReport(store.requireProject(id)),
+  addFolder: async ({ id, label, primary }) => {
+    const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }) : dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] }));
+    if (r.canceled) return null;
+    const p = store.addProjectFolder(id, { path: r.filePaths[0], label: label || '', primary: !!primary });
+    store.appendLog(id, `Gắn thư mục ${r.filePaths[0]}`, 'Người dùng');
+    return p;
+  },
+  removeFolder: ({ id, folder }) => store.removeProjectFolder(id, folder),
+  setPrimaryFolder: ({ id, folder }) => store.setPrimaryFolder(id, folder),
+  openProjectFolder: ({ id, folder }) => shell.openPath(folderPath(id, folder)),
+  revealFile: ({ id, folder, rel }) => shell.showItemInFolder(folderPath(id, folder, rel)),
 };
 
 for (const [name, fn] of Object.entries(handlers)) {

@@ -6,6 +6,8 @@ const names = [
   'pickFolder', 'addFiles', 'copy', 'handoffPrompt', 'resumePrompt', 'startMove', 'pasteHandoff', 'autoDigest',
   'completeMove', 'cancelMove', 'openFolder', 'openFiles', 'openDoc', 'openHome', 'openAiApp', 'installBridge',
   'updateSettings', 'runDailyNow', 'autoSaveNow', 'setLinks', 'openShared', 'setNearLimit', 'autoHandoff', 'accessibility', 'openAccessibility', 'testPaste', 'sendResume', 'pressSend', 'saveApp', 'resetApp',
+  'markSeen', 'listTasks', 'addTask', 'setTaskDone', 'editTask', 'removeTask', 'addMilestone', 'folderReport', 'addFolder', 'removeFolder',
+  'setPrimaryFolder', 'openProjectFolder', 'revealFile',
 ];
 
 const api = {};
