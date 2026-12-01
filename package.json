@@ -1,6 +1,6 @@
 {
   "name": "nuaxospt",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Chuyển dự án giữa các tài khoản/ứng dụng AI (Claude, ChatGPT, Codex) mà không mất ngữ cảnh",
   "type": "module",
   "main": "app/main.mjs",
@@ -44,7 +44,8 @@
         "dmg",
         "zip"
       ],
-      "artifactName": "NuaXospt-${version}-${arch}.${ext}"
+      "artifactName": "NuaXospt-${version}-${arch}.${ext}",
+      "icon": "build/icon.icns"
     },
     "dmg": {
       "title": "NuaXospt ${version}"

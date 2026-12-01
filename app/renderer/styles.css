@@ -65,6 +65,8 @@ button:hover { border-color: var(--muted); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 button.small { padding: 4px 9px; font-size: 12.5px; }
 button.link { border: none; background: none; color: var(--accent); padding: 2px 4px; }
+button.danger { color: #b91c1c; }
+button.danger:hover { border-color: #b91c1c; background: rgba(185, 28, 28, 0.08); }
 button:disabled { opacity: 0.5; cursor: default; }
 
 #banners { padding: 0 20px; }
@@ -95,6 +97,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .badge.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
 .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 .col-body { padding: 10px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; min-height: 90px; }
+.acct { border: 1px solid var(--line); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.acct.drop { outline: 2px dashed var(--accent); outline-offset: 1px; background: var(--accent-soft); }
+.acct-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.acct-email { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct .col-meta { margin-top: 0; }
+.acct-body { display: flex; flex-direction: column; gap: 8px; }
 .col-empty { color: var(--muted); font-size: 12.5px; text-align: center; padding: 18px 8px; border: 1px dashed var(--line); border-radius: 10px; }
 
 .card {
@@ -171,3 +179,6 @@ label.inline { justify-content: flex-start; font-weight: 400; }
 .copy-box pre.prompt { padding-top: 34px; }
 .links.apps-list { max-height: 300px; }
 .bridge-row .badge { margin-left: 6px; }
+
+img.logo { display: block; object-fit: cover; background: none; }
+h1 .badge { vertical-align: middle; margin-left: 6px; font-weight: 600; }

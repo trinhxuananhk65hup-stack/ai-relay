@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const names = [
-  'state', 'addAccount', 'updateAccount', 'removeAccount', 'createProject', 'updateProject', 'readDocs',
+  'state', 'addAccount', 'updateAccount', 'removeAccount', 'createProject', 'updateProject', 'removeProject', 'readDocs',
   'pickFolder', 'addFiles', 'copy', 'handoffPrompt', 'resumePrompt', 'startMove', 'pasteHandoff', 'autoDigest',
   'completeMove', 'cancelMove', 'openFolder', 'openFiles', 'openDoc', 'openHome', 'openAiApp', 'installBridge',
   'updateSettings', 'runDailyNow', 'autoSaveNow', 'setLinks', 'openShared', 'setNearLimit', 'autoHandoff', 'accessibility', 'openAccessibility', 'testPaste', 'sendResume', 'pressSend', 'saveApp', 'resetApp',

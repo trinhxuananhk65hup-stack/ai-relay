@@ -8,3 +8,8 @@ out/
 *.env
 NuaXospt/
 test/.tmp/
+
+# File tạm khi bàn giao / chuyển mã nguồn giữa các phiên AI
+.handoff-tmp.json
+.huong-dan-tmp.md
+.nuaxospt-src.tar.gz

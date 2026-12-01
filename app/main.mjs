@@ -1,5 +1,5 @@
 // Tiến trình chính của app NuaXospt (Electron).
-import { app, BrowserWindow, ipcMain, clipboard, shell, dialog, Notification, systemPreferences } from 'electron';
+import { app, BrowserWindow, ipcMain, clipboard, shell, dialog, Notification, systemPreferences, nativeImage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -13,6 +13,7 @@ import { relayHome } from '../core/paths.js';
 import { autoSaveTick } from '../core/autosave.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+app.setName('NuaXospt');
 
 // ---------- Bàn giao tự động ----------
 
@@ -201,6 +202,7 @@ function fullState() {
     integrations: integ.integrationStatus(),
     appPath: app.getAppPath(),
     runningFromDmg: app.getAppPath().startsWith('/Volumes/'),
+    isDev: !app.isPackaged,
   };
 }
 
@@ -211,6 +213,18 @@ const handlers = {
   removeAccount: (id) => store.removeAccount(id),
   createProject: (p) => store.createProject(p),
   updateProject: ({ id, patch }) => store.updateProject(id, patch),
+  removeProject: async (id) => {
+    const p = store.removeProject(id, { skipDisk: true });
+    const internalRoot = path.resolve(relayHome(), 'projects') + path.sep;
+    if (path.resolve(p.dir).startsWith(internalRoot)) {
+      try {
+        await shell.trashItem(p.dir);
+      } catch {
+        fs.rmSync(p.dir, { recursive: true, force: true });
+      }
+    }
+    return p;
+  },
   readDocs: (id) => store.readProjectDocs(id),
   pickFolder: async () => {
     const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }) : dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] }));
@@ -393,6 +407,11 @@ if (!app.requestSingleInstanceLock()) {
     if (app.isReady()) showWindow();
   });
   app.whenReady().then(() => {
+    const rendererIcon = path.join(here, 'renderer', 'icon.png');
+    if (process.platform === 'darwin' && app.dock && fs.existsSync(rendererIcon)) {
+      const img = nativeImage.createFromPath(rendererIcon);
+      if (!img.isEmpty()) app.dock.setIcon(img);
+    }
     createWindow();
     setTimeout(tick, 3000);
     setInterval(tick, 120_000);

@@ -38,6 +38,11 @@ export const BUILTIN_APPS = {
     newChatKey: 'cmd+shift+o', sendKey: 'enter', openDelay: 1.5, aliases: ['gemini', 'bard'],
     limitHint: 'Gemini báo đã đạt giới hạn, hãy thử lại sau.',
   },
+  antigravity: {
+    label: 'Antigravity', appName: 'Antigravity', url: 'https://antigravity.google', bridge: 'mcp',
+    newChatKey: 'cmd+l', sendKey: 'enter', openDelay: 1.5, aliases: ['antigravity', 'antigra', 'agy'],
+    limitHint: 'Antigravity báo đã hết lượt dùng mô hình hiện tại.',
+  },
   cursor: {
     label: 'Cursor', appName: 'Cursor', url: 'https://cursor.com', bridge: 'mcp',
     newChatKey: 'cmd+l', sendKey: 'enter', openDelay: 1.5, aliases: ['cursor'],

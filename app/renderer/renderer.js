@@ -99,13 +99,21 @@ function render() {
   const noData = !S.accounts.length && !S.projects.length;
   $('#empty').classList.toggle('hidden', !noData);
   board.classList.toggle('hidden', noData);
-  const cols = S.accounts.map((a) => column(a));
+  // Gộp các tài khoản cùng một loại AI (Claude, Gemini, Antigravity…) vào chung một cột.
+  const groups = new Map();
+  for (const a of S.accounts) {
+    if (!groups.has(a.kind)) groups.set(a.kind, []);
+    groups.get(a.kind).push(a);
+  }
+  const cols = [...groups].map(([kind, accounts]) => groupColumn(kind, accounts));
   const unassigned = S.projects.filter((p) => !p.ownerAccountId || !acc(p.ownerAccountId));
   if (unassigned.length || !S.accounts.length) cols.push(column(null));
   board.replaceChildren(...cols);
 }
 
 function renderBanners() {
+  const devBadge = $('#dev-badge');
+  if (devBadge) devBadge.classList.toggle('hidden', !S.isDev);
   const b = [];
   const u = S.usage || {};
   if (S.runningFromDmg) {
@@ -122,6 +130,65 @@ function renderBanners() {
   $('#banners').replaceChildren(...b);
 }
 
+// Một cột cho một loại AI; bên trong mỗi tài khoản là một khối riêng (thả dự án vào khối nào thì chuyển sang tài khoản đó).
+function groupColumn(kind, accounts) {
+  const meta = [h('span', { class: 'badge', text: `${accounts.length} tài khoản` })];
+  if (hasBridge(accounts[0])) {
+    const ok = S.integrations[kind]?.installed;
+    meta.push(h('span', { class: 'badge ' + (ok ? 'ok' : 'warn'), text: ok ? 'Đã cài cầu nối' : 'Chưa cài cầu nối' }));
+  }
+  return h('section', { class: 'column', 'data-kind': kind },
+    h('div', { class: 'col-head' },
+      h('div', { class: 'col-title' }, h('div', { class: 'col-name' }, h('h2', { text: kindLabel(kind) }))),
+      h('div', { class: 'col-meta' }, meta)),
+    h('div', { class: 'col-body' }, accounts.map(accountBlock)));
+}
+
+function accountBlock(a) {
+  const projects = S.projects.filter((p) => p.ownerAccountId === a.id);
+  const meta = [];
+  if (S.kinds[a.kind]?.bridge === 'mcp' || a.kind === 'claude-code') {
+    meta.push(h('button', {
+      class: 'small ' + (a.nearLimit ? 'primary' : ''),
+      title: a.nearLimit ? 'Bấm để tắt chế độ gần hết gói' : `Bấm khi ${kindLabel(a.kind)} báo đã dùng 95% gói. ${S.kinds[a.kind]?.limitHint || ''}`,
+      onclick: () => toggleNearLimit(a),
+    }, a.nearLimit ? `Đã tới 95% · ${ago(a.nearLimitSince)}` : 'Đã tới 95%?'));
+  }
+  if (a.kind === 'codex' && S.usage?.codex) {
+    const pct = Math.round(S.usage.codex.maxPercent);
+    meta.push(h('span', { class: 'badge ' + (S.usage.codex.nearLimit ? 'warn' : ''), text: `Đã dùng ${pct}%` }));
+  }
+  const title = a.email || a.name;
+  const sub = a.aiName && a.aiName !== kindLabel(a.kind) ? a.aiName : '';
+  const block = h('div', { class: 'acct', 'data-account': a.id },
+    h('div', { class: 'acct-head' },
+      h('div', { class: 'col-name', title: [a.name, a.note].filter(Boolean).join('\n') },
+        h('div', { class: 'acct-email', text: title }),
+        sub ? h('div', { class: 'col-email', text: sub }) : null),
+      h('div', { class: 'row' },
+        a.app ? h('button', { class: 'small', title: `Mở ${a.app}`, onclick: () => R.openAiApp(a.id) }, 'Mở') : null,
+        h('button', { class: 'small', title: 'Sửa tài khoản', onclick: () => accountDialog(a) }, '✎'))),
+    meta.length ? h('div', { class: 'col-meta' }, meta) : null,
+    h('div', { class: 'acct-body' },
+      projects.length ? projects.map(card) : h('div', { class: 'col-empty', text: 'Thả dự án vào đây để chuyển sang tài khoản này' })));
+  block.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    block.classList.add('drop');
+  });
+  block.addEventListener('dragleave', (e) => {
+    if (!block.contains(e.relatedTarget)) block.classList.remove('drop');
+  });
+  block.addEventListener('drop', (e) => {
+    e.preventDefault();
+    block.classList.remove('drop');
+    const id = e.dataTransfer.getData('text/nuaxospt-project');
+    const p = S.projects.find((x) => x.id === id);
+    if (p && p.ownerAccountId !== a.id) startMove(p, a);
+  });
+  return block;
+}
+
+// Cột "Chưa gán tài khoản" (dùng khi chưa có tài khoản hoặc có dự án mồ côi).
 function column(a) {
   const projects = S.projects.filter((p) => (a ? p.ownerAccountId === a.id : !p.ownerAccountId || !acc(p.ownerAccountId)));
   const meta = [];
@@ -194,7 +261,8 @@ function card(p) {
         ? h('button', { class: 'small primary', onclick: () => { moveWatch = p.id; moveKey = ''; refresh(); } }, 'Tiếp tục chuyển')
         : h('button', { class: 'small', title: 'Nhờ AI đang dùng viết bàn giao', onclick: () => handoffNow(p) }, 'Bàn giao ngay'),
       h('button', { class: 'small', title: 'Sao chép lời nhắn để AI tiếp tục dự án', onclick: () => copyResume(p) }, 'Làm tiếp'),
-      h('button', { class: 'small', onclick: () => detailDialog(p) }, 'Chi tiết')));
+      h('button', { class: 'small', onclick: () => detailDialog(p) }, 'Chi tiết'),
+      h('button', { class: 'small danger', title: 'Xoá dự án (chuyển vào Thùng rác)', onclick: () => deleteProjectConfirm(p) }, 'Xoá')));
   el.addEventListener('dragstart', (e) => {
     e.dataTransfer.setData('text/nuaxospt-project', p.id);
     el.classList.add('dragging');
@@ -342,6 +410,15 @@ function appDialog(id) {
 }
 
 // ---------- dự án ----------
+async function deleteProjectConfirm(p) {
+  const workNote = p.workdir
+    ? `\n\nThư mục làm việc "${p.workdir}" của bạn được GIỮ NGUYÊN, tuyệt đối không bị xoá.`
+    : '\n\nCác thư mục làm việc bên ngoài trên máy bạn không bị ảnh hưởng.';
+  if (!confirm(`Xoá dự án "${p.name}" khỏi NuaXospt?\n(Chỉ gỡ thông tin dự án trên NuaXospt.${workNote})`)) return;
+  const r = await safe(() => R.removeProject(p.id), `Đã xoá "${p.name}" khỏi NuaXospt`);
+  if (r) closeModal();
+}
+
 function projectDialog(p = null) {
   const name = h('input', { type: 'text', value: p?.name || '', placeholder: 'Ví dụ: Kênh video ẩm thực' });
   const goal = h('textarea', { placeholder: 'Dự án nhằm làm gì, kết quả mong muốn' });
@@ -364,6 +441,7 @@ function projectDialog(p = null) {
     p ? null : [h('label', {}, 'Tài khoản đang làm'), owner],
     others.length ? [h('label', {}, 'Liên kết với dự án ', h('span', { class: 'hint', text: '(AI của dự án này sẽ đọc được tóm tắt các dự án được chọn)' })), linkBox] : null,
   ], [
+    p ? h('button', { class: 'danger', onclick: () => deleteProjectConfirm(p) }, 'Xoá dự án') : null,
     h('button', { onclick: closeModal }, 'Huỷ'),
     h('button', { class: 'primary', onclick: async () => {
       const data = { name: name.value, goal: goal.value, workdir: workdir.value.trim() || null };
@@ -404,6 +482,7 @@ async function detailDialog(p) {
     p.workdir ? h('button', { title: 'Dựng từ lịch sử Claude Code/Codex trên máy, không tốn token', onclick: () => safe(() => R.autoDigest(p.id), 'Đã dựng tóm tắt tự động').then(closeModal) }, 'Tóm tắt từ lịch sử') : null,
     h('button', { onclick: () => R.openDoc({ id: p.id, doc: 'project' }) }, 'Sửa PROJECT.md'),
     h('button', { onclick: () => R.openFolder(p.id) }, 'Mở thư mục'),
+    h('button', { class: 'danger', onclick: () => deleteProjectConfirm(p) }, 'Xoá'),
   ]);
 }
 

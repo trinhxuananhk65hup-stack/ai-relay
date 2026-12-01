@@ -16,6 +16,7 @@ export function claudeDesktopConfigPath() {
 export const claudeCodeConfigPath = () => path.join(userHome(), '.claude.json');
 export const codexConfigPath = () => path.join(userHome(), '.codex', 'config.toml');
 export const cursorConfigPath = () => path.join(userHome(), '.cursor', 'mcp.json');
+export const antigravityConfigPath = () => path.join(userHome(), '.gemini', 'antigravity', 'mcp_config.json');
 
 function backup(file) {
   if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak-nuaxospt`);
@@ -174,12 +175,52 @@ export function cursorInstalled() {
   }
 }
 
+// ---------- Antigravity (App mcp_config.json + agy CLI) ----------
+
+function findAgyCli() {
+  const candidates = [path.join(userHome(), '.local', 'bin', 'agy'), '/opt/homebrew/bin/agy', '/usr/local/bin/agy', 'agy'];
+  for (const c of candidates) {
+    try {
+      execFileSync(c, ['--version'], { stdio: 'ignore', timeout: 5000 });
+      return c;
+    } catch {
+      /* thử cái tiếp */
+    }
+  }
+  return null;
+}
+
+export function installAntigravity(launch, { useCli = !process.env.AI_RELAY_USER_HOME } = {}) {
+  const file = antigravityConfigPath();
+  const cfg = readJson(file);
+  cfg.mcpServers = cfg.mcpServers || {};
+  cfg.mcpServers[SERVER_NAME] = jsonEntry(launch);
+  writeJsonSafe(file, cfg);
+  const cli = useCli ? findAgyCli() : null;
+  if (cli) {
+    try { execFileSync(cli, ['mcp', 'remove', SERVER_NAME], { stdio: 'ignore', timeout: 10000 }); } catch {}
+    try {
+      execFileSync(cli, ['mcp', 'add-json', SERVER_NAME, JSON.stringify({ type: 'stdio', ...jsonEntry(launch) })], { stdio: 'ignore', timeout: 10000 });
+    } catch {}
+  }
+  return { file, note: 'Mở lại Antigravity để nhận cầu nối nuaxospt.' };
+}
+
+export function antigravityInstalled() {
+  try {
+    return !!readJson(antigravityConfigPath()).mcpServers?.[SERVER_NAME];
+  } catch {
+    return false;
+  }
+}
+
 export function integrationStatus() {
   return {
     'claude-desktop': { installed: claudeDesktopInstalled(), file: claudeDesktopConfigPath() },
     'claude-code': { installed: claudeCodeInstalled(), file: claudeCodeConfigPath() },
     codex: { installed: codexInstalled(), file: codexConfigPath() },
     cursor: { installed: cursorInstalled(), file: cursorConfigPath() },
+    antigravity: { installed: antigravityInstalled(), file: antigravityConfigPath() },
   };
 }
 
@@ -188,5 +229,6 @@ export function install(kind, launch) {
   if (kind === 'claude-code') return installClaudeCode(launch);
   if (kind === 'codex') return installCodex(launch);
   if (kind === 'cursor') return installCursor(launch);
+  if (kind === 'antigravity') return installAntigravity(launch);
   throw new Error(`Chưa hỗ trợ cài cầu nối cho ${kind}`);
 }

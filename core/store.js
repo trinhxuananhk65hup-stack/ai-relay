@@ -92,6 +92,7 @@ export function loadConfig() {
     if (!a.name) a.name = accountDisplayName(a);
     // Bản 0.3.3 chưa có loại Gemini: con AI tên Gemini được tạo với loại "AI khác".
     if (a.kind === 'other' && /gemini/i.test(a.aiName || '')) a.kind = 'gemini';
+    if (a.kind === 'other' && /(antigra|\bagy\b)/i.test(a.aiName || '')) a.kind = 'antigravity';
   }
   return cfg;
 }
@@ -282,22 +283,57 @@ export function getProject(id) {
 }
 
 /** Tìm dự án theo id, tên, hoặc một phần tên (không phân biệt dấu). */
+// Khoảng cách Levenshtein (số chữ phải sửa) giữa hai chuỗi.
+function editDistance(a, b) {
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+// Các dự án có tên/id gần đúng với chữ gõ (sai tối đa 1 chữ nếu ngắn hơn 10 ký tự, 2 chữ nếu dài hơn), xếp theo độ gần.
+export function fuzzyProjectMatches(query) {
+  const q = slugify(query);
+  const limit = q.length < 10 ? 1 : 2;
+  const scored = [];
+  for (const p of listProjects()) {
+    const d = Math.min(editDistance(q, p.id), editDistance(q, slugify(p.name)));
+    if (d <= limit) scored.push({ p, d });
+  }
+  scored.sort((x, y) => x.d - y.d);
+  return scored;
+}
+
 export function findProject(query) {
   if (!query) return null;
   const direct = getProject(query);
   if (direct) return direct;
   const q = slugify(query);
   const all = listProjects();
-  return (
+  const exact =
     all.find((p) => slugify(p.name) === q) ||
-    all.find((p) => p.id.includes(q) || slugify(p.name).includes(q)) ||
-    null
-  );
+    all.find((p) => p.id.includes(q) || slugify(p.name).includes(q));
+  if (exact) return exact;
+  // Gõ sai 1–2 chữ: chỉ chọn khi có đúng một dự án gần nhất, không đoán khi có nhiều dự án ngang nhau.
+  const fuzzy = fuzzyProjectMatches(query);
+  if (fuzzy.length && (fuzzy.length === 1 || fuzzy[0].d < fuzzy[1].d)) return fuzzy[0].p;
+  return null;
 }
 
 export function requireProject(query) {
   const p = findProject(query);
   if (!p) {
+    const close = query ? fuzzyProjectMatches(query) : [];
+    if (close.length > 1) {
+      const sug = close.map(({ p: x }) => `"${x.name}" (${x.id})`).join(', ');
+      throw new Error(`Không tìm thấy dự án "${query}". Có nhiều dự án gần giống, hãy gõ rõ hơn: ${sug}`);
+    }
     const names = listProjects().map((x) => `"${x.name}" (${x.id})`).join(', ') || 'chưa có dự án nào';
     throw new Error(`Không tìm thấy dự án "${query}". Các dự án hiện có: ${names}`);
   }
@@ -349,6 +385,24 @@ export function updateProject(id, patch) {
   next.updatedAt = now();
   saveMeta(id, next);
   return getProject(id);
+}
+
+export function removeProject(id, { skipDisk = false } = {}) {
+  const p = getProject(id);
+  if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
+  for (const otherId of [...(p.links || [])]) {
+    try { linkProjects(id, otherId, false); } catch { /* bỏ qua */ }
+  }
+  const internalRoot = path.resolve(projectsDir()) + path.sep;
+  const targetDir = path.resolve(p.dir);
+  if (!targetDir.startsWith(internalRoot)) {
+    throw new Error('Chặn an toàn: chỉ được xoá dữ liệu nội bộ trong NuaXospt, không đụng thư mục bên ngoài');
+  }
+  if (p.workdir && path.resolve(p.workdir) === targetDir) {
+    throw new Error('Chặn an toàn: không bao giờ xoá Thư mục làm việc của người dùng');
+  }
+  if (!skipDisk) fs.rmSync(targetDir, { recursive: true, force: true });
+  return { id: p.id, name: p.name, dir: targetDir, workdir: p.workdir || null };
 }
 
 export function appendLog(id, text, agent = 'AI') {
