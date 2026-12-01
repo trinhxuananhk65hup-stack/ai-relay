@@ -159,3 +159,7 @@ pre.prompt {
 
 .links { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
 label.check { font-weight: 400; margin: 0; }
+.auto-status { color: var(--ink) !important; font-weight: 600; }
+details summary { cursor: pointer; margin: 6px 0; }
+.inline input[type=checkbox] { flex: 0 0 auto; width: auto; margin: 0 8px 0 0; }
+label.inline { justify-content: flex-start; font-weight: 400; }

@@ -56,6 +56,7 @@ export function createServer() {
     },
     wrap(async ({ project }) => {
       const p = store.requireProject(project);
+      store.markContextRead(p.id);
       return ok(projectContextForAgent(p.id));
     }),
   );

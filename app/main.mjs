@@ -1,17 +1,112 @@
 // Tiến trình chính của app NuaXospt (Electron).
-import { app, BrowserWindow, ipcMain, clipboard, shell, dialog, Notification } from 'electron';
+import { app, BrowserWindow, ipcMain, clipboard, shell, dialog, Notification, systemPreferences } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as store from '../core/store.js';
 import * as handoff from '../core/handoff.js';
-import { usageStatus } from '../core/sessions.js';
+import { usageStatus, latestSessionsFor } from '../core/sessions.js';
+import * as automation from '../core/automation.js';
 import * as integ from '../core/integrations.js';
 import { relayHome } from '../core/paths.js';
 import { autoSaveTick } from '../core/autosave.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+// ---------- Bàn giao tự động ----------
+
+function accessibilityOk(ask = false) {
+  if (process.platform !== 'darwin') return false;
+  return systemPreferences.isTrustedAccessibilityClient(ask);
+}
+
+function openAccessibilitySettings() {
+  shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
+}
+
+const CLI_KINDS = ['claude-code', 'codex'];
+
+/** Phiên Claude Code/Codex gần nhất của dự án ứng với loại tài khoản. */
+function sessionFor(project, kind) {
+  if (!project.workdir) return null;
+  return latestSessionsFor(project.workdir).find((s) => s.tool === kind) || null;
+}
+
+/**
+ * Nhờ AI ở tài khoản đang giữ dự án ghi bàn giao, tự động nhất có thể.
+ * method: 'cli' (Claude Code/Codex chạy nền) | 'desktop' (đã dán và gửi vào Claude Desktop)
+ *       | 'desktop-reply' (đã gửi vào ChatGPT, cần dán câu trả lời) | 'need-permission' | 'manual'
+ */
+async function autoHandoff(id) {
+  const p = store.getProject(id);
+  const acc = store.getAccount(p.pendingHandoff?.fromAccountId ?? p.ownerAccountId);
+  const prompt = handoff.handoffRequestPrompt(id, acc);
+  clipboard.writeText(prompt);
+  const cfg = store.loadConfig();
+  if (acc && CLI_KINDS.includes(acc.kind)) {
+    const s = sessionFor(p, acc.kind);
+    if (!s) return { method: 'manual', prompt, error: 'Không tìm thấy phiên nào trong thư mục làm việc của dự án.' };
+    const r = await automation.cliHandoff(s, prompt);
+    const after = store.getProject(id);
+    const written = !!after.lastHandoffAt && after.lastHandoffAt !== p.lastHandoffAt;
+    if (!written) {
+      try {
+        handoff.buildAutoDigest(id); // dự phòng 0 token
+      } catch {
+        /* bỏ qua */
+      }
+    }
+    store.appendLog(id, written ? `Tự bàn giao qua ${acc.kind === 'codex' ? 'Codex' : 'Claude Code'}` : `Tự bàn giao không thành công: ${r.error || 'AI không ghi'}`, 'NuaXospt');
+    return { method: 'cli', ok: written, tool: acc.kind, error: written ? null : r.error || 'AI chưa ghi bàn giao.', prompt };
+  }
+  if (acc && automation.DESKTOP_APPS[acc.kind] && cfg.autoPaste) {
+    if (!accessibilityOk(true)) return { method: 'need-permission', prompt };
+    const r = await automation.pasteIntoApp(acc.kind, { newChat: false });
+    if (!r.ok) return { method: r.needPermission ? 'need-permission' : 'manual', prompt, error: r.error };
+    return { method: acc.kind === 'claude-desktop' ? 'desktop' : 'desktop-reply', prompt, since: p.lastHandoffAt };
+  }
+  return { method: 'manual', prompt };
+}
+
+/** Gửi lời nhắn "làm tiếp" vào app của tài khoản mới (chat mới). */
+async function autoResume(id, to) {
+  const prompt = handoff.resumePrompt(id, to);
+  clipboard.writeText(prompt);
+  const cfg = store.loadConfig();
+  if (to && automation.DESKTOP_APPS[to.kind] && cfg.autoPaste && accessibilityOk(false)) {
+    const r = await automation.pasteIntoApp(to.kind, { newChat: true });
+    return { prompt, autoSent: r.ok, error: r.ok ? null : r.error };
+  }
+  return { prompt, autoSent: false };
+}
+
+// Khi tới ngưỡng: tự nhờ Claude Code/Codex ghi bàn giao (tối đa 30 phút/lần mỗi dự án, chỉ khi phiên đang rảnh).
+let cliRunning = false;
+const lastCliHandoff = new Map();
+async function maybeAutoCliHandoffs() {
+  const cfg = store.loadConfig();
+  if (!cfg.autoCliHandoff || cliRunning) return;
+  cliRunning = true;
+  try {
+    for (const p of store.listProjects()) {
+      const acc = store.getAccount(p.ownerAccountId);
+      if (!acc || !CLI_KINDS.includes(acc.kind)) continue;
+      const s = sessionFor(p, acc.kind);
+      if (!s) continue;
+      const idleMs = Date.now() - s.mtimeMs;
+      const newerThanHandoff = !p.lastHandoffAt || s.mtimeMs > Date.parse(p.lastHandoffAt);
+      const recent = Date.now() - (lastCliHandoff.get(p.id) || 0) < 30 * 60_000;
+      if (idleMs < 2 * 60_000 || !newerThanHandoff || recent) continue;
+      lastCliHandoff.set(p.id, Date.now());
+      const r = await autoHandoff(p.id);
+      notify(`cli-${p.id}-${Date.now()}`, r.ok ? `Đã tự bàn giao "${p.name}"` : `Chưa tự bàn giao được "${p.name}"`,
+        r.ok ? `${acc.name} đã ghi bàn giao (gần hết gói).` : 'Đã lưu bản tóm tắt từ lịch sử thay thế. Mở NuaXospt để xem.');
+    }
+  } finally {
+    cliRunning = false;
+  }
+}
 let win = null;
 let autoSave = { active: false, reason: '', lastRunAt: null, lastSavedAt: null, saved: [] };
 
@@ -67,6 +162,9 @@ function fullState() {
       keepSnapshots: cfg.keepSnapshots,
       lastDailyRun: cfg.lastDailyRun,
       openAtLogin: app.getLoginItemSettings().openAtLogin,
+      autoPaste: cfg.autoPaste !== false,
+      autoCliHandoff: cfg.autoCliHandoff !== false,
+      accessibility: accessibilityOk(false),
     },
     usage,
     autoSave,
@@ -109,6 +207,17 @@ const handlers = {
     const p = store.getProject(id);
     return handoff.resumePrompt(id, store.getAccount(accountId ?? p.ownerAccountId));
   },
+  autoHandoff: (id) => autoHandoff(id),
+  accessibility: () => ({ ok: accessibilityOk(false), platform: process.platform }),
+  openAccessibility: () => {
+    accessibilityOk(true);
+    openAccessibilitySettings();
+    return true;
+  },
+  testPaste: async () => {
+    clipboard.writeText('Thử NuaXospt: nếu bạn thấy dòng này trong ô chat của Claude thì tự gửi đã hoạt động (không cần gửi).');
+    return automation.pasteIntoApp('claude-desktop', { send: false });
+  },
   startMove: ({ id, toAccountId }) => {
     const p = store.requestMove(id, toAccountId);
     const from = store.getAccount(p.pendingHandoff.fromAccountId);
@@ -123,12 +232,11 @@ const handlers = {
     store.appendLog(id, 'Dựng tóm tắt tự động từ lịch sử trên máy', 'NuaXospt');
     return f;
   },
-  completeMove: (id) => {
+  completeMove: async (id) => {
     const p = store.completeMove(id);
     const to = store.getAccount(p.ownerAccountId);
-    const prompt = handoff.resumePrompt(id, to);
-    clipboard.writeText(prompt);
-    return { project: projectView(p), to, prompt };
+    const r = await autoResume(id, to);
+    return { project: projectView(p), to, ...r };
   },
   cancelMove: (id) => projectView(store.cancelMove(id)),
   openFolder: (id) => shell.openPath(store.getProject(id).dir),
@@ -189,6 +297,7 @@ function runAutoSave(force) {
     lastSavedAt: r.saved.length ? new Date().toISOString() : autoSave.lastSavedAt,
     saved: r.saved.length ? r.saved : autoSave.saved,
   };
+  if (r.active && !force) maybeAutoCliHandoffs().catch((e) => console.error('Tự bàn giao lỗi:', e));
   if (r.active && !force && !wasActive) {
     notify(`autosave-${store.today()}-${r.reason}`, 'NuaXospt bắt đầu tự lưu liên tục',
       `${r.reason}. Các dự án đang làm sẽ được lưu mỗi 2 phút, không tốn token.`);

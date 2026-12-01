@@ -19,6 +19,8 @@ const DEFAULT_CONFIG = {
   usageThreshold: 95, // từ mức này trở đi: tự lưu liên tục (0 token)
   lastDailyRun: null,
   keepSnapshots: 14,
+  autoPaste: true, // tự dán và gửi lời nhắn vào Claude Desktop/ChatGPT
+  autoCliHandoff: true, // tự nhờ Claude Code/Codex ghi bàn giao khi tới ngưỡng
 };
 
 const FILES = {
@@ -92,7 +94,7 @@ export function saveConfig(cfg) {
 
 export function updateSettings(patch) {
   const cfg = loadConfig();
-  for (const k of ['dailyTime', 'usageThreshold', 'keepSnapshots', 'lastDailyRun']) {
+  for (const k of ['dailyTime', 'usageThreshold', 'keepSnapshots', 'lastDailyRun', 'autoPaste', 'autoCliHandoff']) {
     if (patch[k] !== undefined) cfg[k] = patch[k];
   }
   if (cfg.dailyTime && !/^\d{2}:\d{2}$/.test(cfg.dailyTime)) throw new Error('Giờ phải có dạng HH:MM');
@@ -459,6 +461,14 @@ export function cancelMove(id) {
 
 function accName(id) {
   return getAccount(id)?.name || (id ? id : 'chưa gán');
+}
+
+/** Cầu nối ghi lại lúc AI đọc ngữ cảnh dự án (để app biết tài khoản mới đã nhận việc). */
+export function markContextRead(id) {
+  const meta = getProject(id);
+  if (!meta) return;
+  meta.lastContextReadAt = now();
+  saveMeta(id, meta);
 }
 
 export function markAutoSave(id) {

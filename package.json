@@ -1,6 +1,6 @@
 {
   "name": "nuaxospt",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Chuyển dự án giữa các tài khoản/ứng dụng AI (Claude, ChatGPT, Codex) mà không mất ngữ cảnh",
   "type": "module",
   "main": "app/main.mjs",
@@ -37,6 +37,9 @@
     "mac": {
       "category": "public.app-category.productivity",
       "identity": "-",
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "NuaXospt cần điều khiển Claude/ChatGPT để tự dán và gửi lời nhắn bàn giao."
+      },
       "target": [
         "dmg",
         "zip"

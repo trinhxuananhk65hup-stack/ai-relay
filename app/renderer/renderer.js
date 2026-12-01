@@ -5,6 +5,7 @@ const R = window.relay;
 let S = null; // trạng thái mới nhất
 let moveWatch = null; // dự án đang trong hộp thoại chuyển
 let moveKey = '';
+let moveAuto = null; // kết quả bàn giao tự động của lần chuyển đang mở
 
 // ---------- tiện ích ----------
 function h(tag, attrs, ...kids) {
@@ -81,7 +82,7 @@ async function refresh() {
   render();
   if (moveWatch) {
     const p = S.projects.find((x) => x.id === moveWatch);
-    const key = p ? `${p.id}|${p.pendingHandoff?.writtenAt || ''}|${p.pendingHandoff ? 1 : 0}` : '';
+    const key = p ? `${p.id}|${p.pendingHandoff?.writtenAt || ''}|${p.pendingHandoff ? 1 : 0}|${moveAuto?.id === p.id ? moveAuto.result.method : ''}` : '';
     // Chỉ vẽ lại hộp thoại khi trạng thái bàn giao đổi, để không xoá chữ người dùng đang dán.
     if (key !== moveKey || !modal.open) {
       moveKey = key;
@@ -312,25 +313,65 @@ async function detailDialog(p) {
   ]);
 }
 
+const METHOD_TEXT = {
+  cli: (r) => (r.ok ? `✓ ${r.tool === 'codex' ? 'Codex' : 'Claude Code'} đã tự ghi bàn giao.` : `Chưa tự ghi được: ${r.error || ''}. Đã lưu bản tóm tắt từ lịch sử trên máy thay thế.`),
+  desktop: () => 'Đã gửi lời nhắn vào Claude. Đang chờ Claude ghi bàn giao qua cầu nối…',
+  'desktop-reply': () => 'Đã gửi lời nhắn vào ChatGPT. Khi ChatGPT trả lời xong, sao chép câu trả lời và dán vào ô bên dưới.',
+  'need-permission': () => 'Cần cấp quyền Trợ năng cho NuaXospt để tự gửi lời nhắn (chỉ một lần).',
+  manual: (r) => `Không tự gửi được${r.error ? ` (${r.error})` : ''}. Lời nhắn đã được sao chép, hãy dán (Cmd+V) và gửi.`,
+};
+
+/** Chờ cầu nối ghi bàn giao (lastHandoffAt đổi). */
+async function waitForHandoff(id, since, timeoutMs = 120_000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const st = await R.state().catch(() => null);
+    const p = st?.projects.find((x) => x.id === id);
+    if (p?.lastHandoffAt && p.lastHandoffAt !== since) return true;
+  }
+  return false;
+}
+
+function permissionBlock() {
+  return h('div', { class: 'step' },
+    h('p', {}, 'Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng, bật NuaXospt. Nếu macOS hỏi "NuaXospt muốn điều khiển System Events", chọn Cho phép. Sau đó bấm lại "Bàn giao ngay".'),
+    h('button', { class: 'small primary', onclick: () => R.openAccessibility() }, 'Mở cài đặt Trợ năng'));
+}
+
 async function handoffNow(p) {
   const owner = acc(p.ownerAccountId);
-  const prompt = await safe(() => R.handoffPrompt(p.id));
-  if (!prompt) return;
-  await R.copy(prompt);
-  const paste = h('textarea', { placeholder: 'Dán câu trả lời bàn giao của AI vào đây…' });
-  openModal('Bàn giao ngay', [
-    h('p', {}, `Lời nhắn dưới đây đã được sao chép. Dán vào ${owner ? owner.name : 'AI đang dùng'} (Cmd+V) và gửi.`),
-    h('pre', { class: 'prompt', text: prompt }),
-    hasBridge(owner)
-      ? h('p', { class: 'muted small-text', text: 'AI sẽ tự ghi bàn giao vào bộ nhớ dự án qua cầu nối. Thẻ dự án sẽ cập nhật "Bàn giao: vừa xong".' })
-      : [h('label', {}, 'Dán câu trả lời của AI'), paste],
-  ], [
-    owner && ['claude-desktop', 'chatgpt', 'codex'].includes(owner.kind) ? h('button', { onclick: () => R.openAiApp(owner.kind) }, `Mở ${kindLabel(owner.kind)}`) : null,
-    hasBridge(owner) ? h('button', { class: 'primary', onclick: closeModal }, 'Xong') : h('button', { class: 'primary', onclick: async () => {
-      const r = await safe(() => R.pasteHandoff({ id: p.id, text: paste.value, agent: owner?.name || 'AI' }), 'Đã lưu bàn giao');
-      if (r) closeModal();
-    } }, 'Lưu bàn giao'),
-  ].filter(Boolean));
+  const status = h('p', { text: 'Đang bàn giao tự động…' });
+  const extra = h('div', {});
+  openModal('Bàn giao ngay', [status, extra], [h('button', { class: 'primary', onclick: closeModal }, 'Đóng')]);
+  const r = await safe(() => R.autoHandoff(p.id));
+  if (!r) return closeModal();
+  status.textContent = METHOD_TEXT[r.method](r);
+  const promptBox = h('details', {}, h('summary', { class: 'small-text muted', text: 'Xem lời nhắn (đã sao chép sẵn)' }), h('pre', { class: 'prompt', text: r.prompt }));
+  if (r.method === 'cli') {
+    extra.replaceChildren(r.ok ? h('span') : promptBox);
+    refresh();
+    return;
+  }
+  if (r.method === 'desktop') {
+    extra.replaceChildren(promptBox);
+    const ok = await waitForHandoff(p.id, r.since);
+    status.textContent = ok
+      ? '✓ Claude đã ghi bàn giao.'
+      : 'Chưa thấy Claude ghi bàn giao sau 2 phút. Có thể Claude chưa mở đúng cuộc trò chuyện của dự án. Hãy mở đúng cuộc trò chuyện, dán (Cmd+V) và gửi.';
+    refresh();
+    return;
+  }
+  if (r.method === 'need-permission') extra.replaceChildren(permissionBlock(), promptBox);
+  else if (r.method === 'desktop-reply' || !hasBridge(owner)) {
+    const paste = h('textarea', { placeholder: 'Dán câu trả lời bàn giao của AI vào đây…' });
+    extra.replaceChildren(promptBox, h('label', {}, 'Câu trả lời của AI'), paste,
+      h('button', { class: 'small primary', onclick: async () => {
+        const ok = await safe(() => R.pasteHandoff({ id: p.id, text: paste.value, agent: owner?.name || 'AI' }), 'Đã lưu bàn giao');
+        if (ok) closeModal();
+      } }, 'Lưu bàn giao'));
+  } else extra.replaceChildren(h('pre', { class: 'prompt', text: r.prompt }),
+    owner && ['claude-desktop', 'chatgpt', 'codex'].includes(owner.kind) ? h('button', { class: 'small', onclick: () => R.openAiApp(owner.kind) }, `Mở ${kindLabel(owner.kind)}`) : null);
 }
 
 async function copyResume(p) {
@@ -353,8 +394,12 @@ async function copyResume(p) {
 async function startMove(p, to) {
   const r = await safe(() => R.startMove({ id: p.id, toAccountId: to.id }));
   if (!r) return;
-  toast('Đã sao chép lời nhắn bàn giao');
   moveWatch = p.id;
+  moveAuto = { id: p.id, result: { method: 'running' } };
+  await refresh();
+  const a = await R.autoHandoff(p.id).catch((e) => ({ method: 'manual', error: e.message }));
+  moveAuto = { id: p.id, result: a };
+  moveKey = '';
   await refresh();
 }
 
@@ -373,6 +418,11 @@ function renderMove(id) {
   if (written) {
     s1.append(h('p', { text: `Đã nhận bàn giao (${ago(p.pendingHandoff.writtenAt)}).` }));
   } else {
+    const auto = moveAuto?.id === p.id ? moveAuto.result : null;
+    if (auto) {
+      s1.append(h('p', { class: 'auto-status', text: auto.method === 'running' ? 'Đang tự bàn giao…' : METHOD_TEXT[auto.method](auto) }));
+      if (auto.method === 'need-permission') s1.append(permissionBlock());
+    }
     const prompt = h('pre', { class: 'prompt', text: '…' });
     R.handoffPrompt(p.id).then((t) => (prompt.textContent = t)).catch(() => {});
     s1.append(
@@ -403,7 +453,9 @@ function renderMove(id) {
 
   const s3 = h('div', { class: 'step' }, h('h3', { text: 'Hoàn tất và làm tiếp' }),
     h('p', { text: hasBridge(to)
-      ? 'Bấm Hoàn tất: lời nhắn tiếp tục được sao chép. Dán vào cuộc trò chuyện mới, AI sẽ tự đọc bộ nhớ dự án.'
+      ? (to && ['claude-desktop', 'chatgpt'].includes(to.kind) && S.settings.autoPaste && S.settings.accessibility
+        ? 'Sau khi đã đăng nhập tài khoản mới, bấm Hoàn tất: NuaXospt tự mở chat mới và gửi lời nhắn "làm tiếp".'
+        : 'Bấm Hoàn tất: lời nhắn tiếp tục được sao chép. Dán vào cuộc trò chuyện mới, AI sẽ tự đọc bộ nhớ dự án.')
       : 'Bấm Hoàn tất: toàn bộ ngữ cảnh được sao chép và thư mục file được mở. Dán vào cuộc trò chuyện mới và kéo các file vào.' }));
 
   openModal(`Chuyển "${p.name}" sang ${to ? to.name : '?'}`, h('div', { class: 'steps' }, s1, s2, s3), [
@@ -418,8 +470,11 @@ function renderMove(id) {
       if (!r) return;
       moveWatch = null;
       if (!hasBridge(r.to)) R.openFiles(p.id);
+      moveAuto = null;
       openModal('Đã chuyển xong', [
-        h('p', {}, `Dự án đã thuộc ${r.to ? r.to.name : '?'}. Lời nhắn sau đã được sao chép, dán vào cuộc trò chuyện mới:`),
+        h('p', {}, r.autoSent
+          ? `Dự án đã thuộc ${r.to ? r.to.name : '?'}. NuaXospt đã mở chat mới và gửi lời nhắn "làm tiếp". Hãy chắc là bạn đã đăng nhập đúng tài khoản ${r.to ? r.to.name : ''}.`
+          : `Dự án đã thuộc ${r.to ? r.to.name : '?'}. Lời nhắn sau đã được sao chép, dán vào cuộc trò chuyện mới:`),
         h('pre', { class: 'prompt', text: r.prompt }),
       ], [h('button', { class: 'primary', onclick: closeModal }, 'Xong')]);
     } }, 'Hoàn tất'),
@@ -438,6 +493,8 @@ function settingsDialog() {
   const thr = h('input', { type: 'number', min: '50', max: '100', value: String(st.usageThreshold) });
   const keep = h('input', { type: 'number', min: '1', max: '90', value: String(st.keepSnapshots) });
   const login = h('input', { type: 'checkbox', checked: st.openAtLogin });
+  const autoPaste = h('input', { type: 'checkbox', checked: st.autoPaste });
+  const autoCli = h('input', { type: 'checkbox', checked: st.autoCliHandoff });
   const bridges = ['claude-desktop', 'claude-code', 'codex'].map((k) => {
     const s = S.integrations[k];
     return h('div', { class: 'bridge-row' },
@@ -460,6 +517,13 @@ function settingsDialog() {
     h('label', {}, 'Tự lưu liên tục khi đã dùng từ (%) ', h('span', { class: 'hint', text: '(Codex: đọc % trên máy; Claude Code: khi báo sắp hết lượt)' })), thr,
     h('label', {}, 'Số bản chụp giữ lại cho mỗi dự án'), keep,
     h('label', { class: 'inline' }, login, ' Mở NuaXospt cùng máy'),
+    h('h3', { text: 'Tự động gửi lời nhắn' }),
+    h('label', { class: 'inline check' }, autoPaste, ' Tự dán và gửi lời nhắn vào Claude Desktop / ChatGPT'),
+    h('p', { class: 'muted small-text' }, `Quyền Trợ năng: ${st.accessibility ? '✓ đã cấp' : 'chưa cấp'}. `,
+      h('button', { class: 'link', onclick: () => R.openAccessibility() }, st.accessibility ? 'Mở cài đặt' : 'Cấp quyền'),
+      ' · ',
+      h('button', { class: 'link', onclick: () => safe(() => R.testPaste()).then((r) => r && toast(r.ok ? 'Đã thử dán vào Claude (không gửi)' : `Chưa được: ${r.error || ''}`, !r.ok)) }, 'Thử dán vào Claude')),
+    h('label', { class: 'inline check' }, autoCli, ' Tự nhờ Claude Code / Codex ghi bàn giao khi tới ngưỡng (không cần mở cửa sổ)'),
     h('p', { class: 'muted small-text' }, `Lần chụp gần nhất: ${st.lastDailyRun || 'chưa có'} · Dữ liệu nằm tại ${S.home}`),
     h('h3', { text: 'Dùng chung giữa các dự án' }),
     h('p', { class: 'muted small-text', text: 'Ghi chú chung (thông tin kênh, thương hiệu, phong cách…) được đưa vào ngữ cảnh của mọi dự án. Muốn một dự án đọc thông tin của dự án khác, mở dự án đó, bấm Sửa và chọn ở mục "Liên kết với dự án".' }),
@@ -469,7 +533,7 @@ function settingsDialog() {
     h('button', { onclick: () => safe(() => R.runDailyNow(), 'Đã chụp lại tất cả dự án').then(refresh) }, 'Chụp ngay'),
     h('button', { title: 'Dựng tóm tắt từ lịch sử Claude Code/Codex cho mọi dự án ngay bây giờ', onclick: () => safe(() => R.autoSaveNow(), 'Đã lưu').then(refresh) }, 'Lưu ngay'),
     h('button', { class: 'primary', onclick: async () => {
-      const r = await safe(() => R.updateSettings({ dailyTime: time.value, usageThreshold: Number(thr.value), keepSnapshots: Number(keep.value), openAtLogin: login.checked }), 'Đã lưu cài đặt');
+      const r = await safe(() => R.updateSettings({ dailyTime: time.value, usageThreshold: Number(thr.value), keepSnapshots: Number(keep.value), openAtLogin: login.checked, autoPaste: autoPaste.checked, autoCliHandoff: autoCli.checked }), 'Đã lưu cài đặt');
       if (r) closeModal();
     } }, 'Lưu'),
   ]);

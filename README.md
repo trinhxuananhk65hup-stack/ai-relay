@@ -24,6 +24,14 @@ Mỗi dự án có một **thư mục bộ nhớ trên máy bạn**. Khi bạn c
    - Với Claude hoặc Codex, AI tự đọc bộ nhớ dự án.
    - Với ChatGPT, toàn bộ ngữ cảnh đã nằm trong lời nhắn. App cũng mở thư mục `files/` để bạn kéo các file vào.
 
+## Bàn giao tự động
+
+- **Claude Desktop, ChatGPT:** bấm **Bàn giao ngay** (hoặc kéo dự án sang tài khoản khác). NuaXospt tự mở app, dán lời nhắn vào cuộc trò chuyện đang mở rồi gửi. Claude ghi bàn giao qua cầu nối, và app tự đánh dấu ✓ khi nhận được. Khi bạn bấm **Hoàn tất** chuyển, app tự mở chat mới ở tài khoản kia và gửi lời nhắn "làm tiếp".
+  - Cần cấp quyền **Trợ năng** một lần: Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng, bật **NuaXospt**. Nếu macOS hỏi về "System Events", chọn **Cho phép**. Mỗi lần đóng gói lại bằng `donggoi.command`, macOS có thể đòi bật lại quyền này.
+  - Trên Claude, cuộc trò chuyện của dự án phải đang được mở. Nếu sau 2 phút chưa thấy bàn giao, app sẽ báo để bạn dán tay. Lời nhắn luôn được sao chép sẵn.
+- **Claude Code, Codex:** tự động hoàn toàn. App chạy lệnh chính thức (`claude -p --resume … --fork-session` và `codex exec resume …`) để AI của phiên gần nhất ghi bàn giao. Không cần mở cửa sổ nào. Khi tới ngưỡng 95%, app tự làm việc này, tối đa 30 phút một lần và chỉ khi phiên đang rảnh.
+- Hai tính năng trên đều bật hoặc tắt được trong Cài đặt.
+
 ## Khi nào bản bàn giao được cập nhật
 
 | Thời điểm | Cách làm | Tốn token |
