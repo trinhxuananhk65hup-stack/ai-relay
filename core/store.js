@@ -21,6 +21,9 @@ const DEFAULT_CONFIG = {
   keepSnapshots: 14,
   autoPaste: true, // tự dán và gửi lời nhắn vào Claude Desktop/ChatGPT
   autoCliHandoff: true, // tự nhờ Claude Code/Codex ghi bàn giao khi tới ngưỡng
+  // Sau khi chuyển: 'ask' = chờ người dùng mở đúng chỗ trong Claude rồi bấm Gửi; 'newchat' = tự bấm Cmd+N
+  // (Cmd+N mở chat mới TRONG Project Claude đang mở, nên dễ rơi nhầm chỗ).
+  resumeMode: 'ask',
 };
 
 const FILES = {
@@ -94,9 +97,10 @@ export function saveConfig(cfg) {
 
 export function updateSettings(patch) {
   const cfg = loadConfig();
-  for (const k of ['dailyTime', 'usageThreshold', 'keepSnapshots', 'lastDailyRun', 'autoPaste', 'autoCliHandoff']) {
+  for (const k of ['dailyTime', 'usageThreshold', 'keepSnapshots', 'lastDailyRun', 'autoPaste', 'autoCliHandoff', 'resumeMode']) {
     if (patch[k] !== undefined) cfg[k] = patch[k];
   }
+  if (!['ask', 'newchat'].includes(cfg.resumeMode)) cfg.resumeMode = 'ask';
   if (cfg.dailyTime && !/^\d{2}:\d{2}$/.test(cfg.dailyTime)) throw new Error('Giờ phải có dạng HH:MM');
   return saveConfig(cfg);
 }
@@ -464,6 +468,16 @@ function accName(id) {
 }
 
 /** Cầu nối ghi lại lúc AI đọc ngữ cảnh dự án (để app biết tài khoản mới đã nhận việc). */
+/** Ghi lại lần gửi lời nhắn "làm tiếp" (để app hiện chat mới thuộc dự án nào, tài khoản nào). */
+export function markResumeSent(id, { accountId, how }) {
+  const meta = getProject(id);
+  if (!meta) throw new Error(`Không tìm thấy dự án ${id}`);
+  meta.lastResume = { at: now(), accountId: accountId || meta.ownerAccountId, how };
+  saveMeta(id, meta);
+  appendLog(id, `Gửi lời nhắn làm tiếp vào ${accName(meta.lastResume.accountId)} (${how})`, 'NuaXospt');
+  return getProject(id);
+}
+
 export function markContextRead(id) {
   const meta = getProject(id);
   if (!meta) return;

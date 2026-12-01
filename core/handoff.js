@@ -130,7 +130,8 @@ export function resumePrompt(projectId, account) {
   const p = getProject(projectId);
   if (supportsMcp(account)) {
     return [
-      `Tiếp tục dự án "${p.name}". Dùng công cụ nuaxospt: gọi get_project_context cho dự án "${p.id}".`,
+      `[NuaXospt] Tiếp tục dự án "${p.name}". Dùng công cụ nuaxospt: gọi get_project_context cho dự án "${p.id}".`,
+      'Chỉ làm dự án này trong cuộc trò chuyện này, không trộn với dự án hay Project Claude khác.',
       'Đọc kỹ, tóm tắt lại hiện trạng và bước tiếp theo trong 5 đến 10 dòng, rồi chờ tôi xác nhận trước khi làm tiếp.',
       p.workdir ? `Thư mục làm việc: ${p.workdir}` : '',
     ]

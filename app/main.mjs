@@ -70,15 +70,33 @@ async function autoHandoff(id) {
 }
 
 /** Gửi lời nhắn "làm tiếp" vào app của tài khoản mới (chat mới). */
+// Mặc định KHÔNG tự bấm Cmd+N: trong Claude Desktop, Cmd+N mở chat mới bên trong Project Claude đang mở,
+// nên chat có thể rơi vào nhầm Project. Người dùng mở đúng chỗ rồi bấm "Gửi vào ..." (sendResume).
 async function autoResume(id, to) {
   const prompt = handoff.resumePrompt(id, to);
   clipboard.writeText(prompt);
   const cfg = store.loadConfig();
-  if (to && automation.DESKTOP_APPS[to.kind] && cfg.autoPaste && accessibilityOk(false)) {
+  const canPaste = !!(to && automation.DESKTOP_APPS[to.kind] && cfg.autoPaste);
+  if (canPaste && cfg.resumeMode === 'newchat' && accessibilityOk(false)) {
     const r = await automation.pasteIntoApp(to.kind, { newChat: true });
+    if (r.ok) store.markResumeSent(id, { accountId: to.id, how: 'tự mở chat mới' });
     return { prompt, autoSent: r.ok, error: r.ok ? null : r.error };
   }
-  return { prompt, autoSent: false };
+  if (canPaste) openAiApp(to.kind);
+  return { prompt, autoSent: false, canSend: canPaste };
+}
+
+/** Dán và gửi lời nhắn "làm tiếp" vào cuộc trò chuyện ĐANG MỞ của app AI (người dùng đã chọn đúng chỗ). */
+async function sendResume(id) {
+  const p = store.getProject(id);
+  if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
+  const to = store.getAccount(p.ownerAccountId);
+  if (!to || !automation.DESKTOP_APPS[to.kind]) throw new Error('Tài khoản này không tự gửi được, hãy dán tay.');
+  if (!accessibilityOk(true)) return { ok: false, needPermission: true };
+  clipboard.writeText(handoff.resumePrompt(id, to));
+  const r = await automation.pasteIntoApp(to.kind, { newChat: false });
+  if (r.ok) store.markResumeSent(id, { accountId: to.id, how: 'gửi vào chat bạn chọn' });
+  return r;
 }
 
 // Khi tới ngưỡng: tự nhờ Claude Code/Codex ghi bàn giao (tối đa 30 phút/lần mỗi dự án, chỉ khi phiên đang rảnh).
@@ -172,6 +190,7 @@ function fullState() {
       openAtLogin: app.getLoginItemSettings().openAtLogin,
       autoPaste: cfg.autoPaste !== false,
       autoCliHandoff: cfg.autoCliHandoff !== false,
+      resumeMode: cfg.resumeMode || 'ask',
       accessibility: accessibilityOk(false),
     },
     usage,
@@ -247,6 +266,7 @@ const handlers = {
     return { project: projectView(p), to, ...r };
   },
   cancelMove: (id) => projectView(store.cancelMove(id)),
+  sendResume: (id) => sendResume(id),
   openFolder: (id) => shell.openPath(store.getProject(id).dir),
   openFiles: (id) => shell.openPath(store.projectPaths(id).files),
   openDoc: ({ id, doc }) => shell.openPath(store.projectPaths(id)[doc]),

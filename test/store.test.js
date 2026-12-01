@@ -81,6 +81,19 @@ test('chuyển dự án A sang B: yêu cầu, bàn giao, hoàn tất', () => {
   assert.throws(() => store.completeMove(id));
 });
 
+test('làm tiếp: mặc định chờ người dùng chọn chỗ, ghi lại chat đã gửi vào đâu', () => {
+  const id = 'kenh-video-am-thuc';
+  assert.equal(store.loadConfig().resumeMode, 'ask');
+  assert.equal(store.updateSettings({ resumeMode: 'lung tung' }).resumeMode, 'ask');
+  assert.equal(store.updateSettings({ resumeMode: 'newchat' }).resumeMode, 'newchat');
+  store.updateSettings({ resumeMode: 'ask' });
+  const owner = store.getProject(id).ownerAccountId;
+  const p = store.markResumeSent(id, { how: 'gửi vào chat bạn chọn' });
+  assert.equal(p.lastResume.accountId, owner);
+  assert.ok(p.lastResume.at);
+  assert.match(store.readProjectDocs(id).log, /Gửi lời nhắn làm tiếp/);
+});
+
 test('lời nhắn: MCP và dán tay', () => {
   const id = 'kenh-video-am-thuc';
   const claude = store.listAccounts().find((a) => a.kind === 'claude-desktop');

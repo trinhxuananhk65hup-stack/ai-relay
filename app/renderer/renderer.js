@@ -183,6 +183,7 @@ function card(p) {
     h('div', { class: 'meta' },
       h('span', { text: `Bàn giao: ${ago(p.lastHandoffAt)}` }),
       h('span', { text: `${p.files} file` }),
+      resumeLine(p),
       p.links?.length ? h('span', { text: `🔗 ${p.links.length} liên kết`, title: p.links.map((id) => S.projects.find((x) => x.id === id)?.name || id).join(', ') }) : null,
       p.digestNewer ? h('span', { class: 'badge warn', text: 'Có tóm tắt tự động mới' }) : null),
     h('div', { class: 'row' },
@@ -374,11 +375,58 @@ async function handoffNow(p) {
     owner && ['claude-desktop', 'chatgpt', 'codex'].includes(owner.kind) ? h('button', { class: 'small', onclick: () => R.openAiApp(owner.kind) }, `Mở ${kindLabel(owner.kind)}`) : null);
 }
 
+/** Dòng trên thẻ: chat làm tiếp đã gửi vào tài khoản nào, lúc nào, AI đã đọc dự án chưa. */
+function resumeLine(p) {
+  if (!p.lastResume) return null;
+  const a = acc(p.lastResume.accountId);
+  const read = p.lastContextReadAt && p.lastContextReadAt >= p.lastResume.at;
+  return h('span', {
+    title: `Lời nhắn mở đầu bằng "[NuaXospt] Tiếp tục dự án \"${p.name}\"", tìm chat có dòng này trong ${a ? a.name : 'app AI'}.`,
+    text: `💬 Làm tiếp ở ${a ? a.name : '?'} · ${ago(p.lastResume.at)}${read ? ' · AI đã đọc' : ''}`,
+  });
+}
+
+/** Người dùng tự mở đúng chỗ trong Claude/ChatGPT, rồi NuaXospt dán và gửi vào cuộc trò chuyện đang mở. */
+function resumeSendDialog(p, to, prompt, title) {
+  const app = kindLabel(to.kind);
+  const status = h('p', { class: 'auto-status hidden' });
+  openModal(title, [
+    h('p', {}, `Dự án "${p.name}" đang thuộc ${to.name}. NuaXospt đã mở ${app}.`),
+    h('div', { class: 'steps' },
+      h('div', { class: 'step' }, h('h3', { text: `Trong ${app}: mở đúng chỗ làm tiếp` }),
+        h('p', { text: to.kind === 'claude-desktop'
+          ? 'Muốn chat thường: ở thanh bên trái bấm "New chat" khi KHÔNG đang ở trong Project nào (bấm logo Claude để về trang chủ trước). Muốn làm trong một Project: mở đúng Project đó rồi bấm chat mới. Kiểm tra đã đăng nhập ' + to.name + '.'
+          : 'Bấm chat mới ở đúng chỗ bạn muốn (ngoài hoặc trong đúng Project), kiểm tra đã đăng nhập ' + to.name + '.' })),
+      h('div', { class: 'step' }, h('h3', { text: `Bấm "Gửi vào ${app}"` }),
+        h('p', { text: `NuaXospt sẽ dán và gửi vào ô chat đang mở. Chat mới bắt đầu bằng "[NuaXospt] Tiếp tục dự án ${p.name}" nên dễ nhận ra.` }))),
+    h('pre', { class: 'prompt', text: prompt }),
+    status,
+  ], [
+    h('button', { onclick: closeModal }, 'Để tôi tự dán'),
+    h('button', { class: 'primary', onclick: async () => {
+      const r = await safe(() => R.sendResume(p.id));
+      if (!r) return;
+      if (r.ok) {
+        toast(`Đã gửi vào ${app}`);
+        closeModal();
+        refresh();
+      } else {
+        status.classList.remove('hidden');
+        status.textContent = r.needPermission ? 'Cần quyền Trợ năng cho NuaXospt (Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng). Lời nhắn đã được sao chép, bạn có thể dán tay.' : `Chưa gửi được: ${r.error || ''}. Lời nhắn đã được sao chép, bạn có thể dán tay.`;
+      }
+    } }, `Gửi vào ${app}`),
+  ]);
+}
+
 async function copyResume(p) {
   const owner = acc(p.ownerAccountId);
   const prompt = await safe(() => R.resumePrompt({ id: p.id }));
   if (!prompt) return;
   await R.copy(prompt);
+  if (owner && ['claude-desktop', 'chatgpt'].includes(owner.kind) && S.settings.autoPaste) {
+    R.openAiApp(owner.kind);
+    return resumeSendDialog(p, owner, prompt, 'Làm tiếp dự án');
+  }
   openModal('Làm tiếp dự án', [
     h('p', {}, `Đã sao chép lời nhắn. Mở ${owner ? owner.name : 'AI'} và dán vào cuộc trò chuyện mới.`),
     h('pre', { class: 'prompt', text: prompt }),
@@ -454,7 +502,9 @@ function renderMove(id) {
   const s3 = h('div', { class: 'step' }, h('h3', { text: 'Hoàn tất và làm tiếp' }),
     h('p', { text: hasBridge(to)
       ? (to && ['claude-desktop', 'chatgpt'].includes(to.kind) && S.settings.autoPaste && S.settings.accessibility
-        ? 'Sau khi đã đăng nhập tài khoản mới, bấm Hoàn tất: NuaXospt tự mở chat mới và gửi lời nhắn "làm tiếp".'
+        ? (S.settings.resumeMode === 'newchat'
+          ? 'Sau khi đã đăng nhập tài khoản mới, bấm Hoàn tất: NuaXospt tự mở chat mới (Cmd+N) và gửi lời nhắn "làm tiếp". Lưu ý: nếu Claude đang mở một Project, chat mới sẽ nằm trong Project đó.'
+          : 'Bấm Hoàn tất. Sau đó trong Claude, mở đúng chỗ muốn làm tiếp (chat mới ngoài mọi Project, hoặc đúng Project), rồi bấm "Gửi vào Claude" trong NuaXospt.')
         : 'Bấm Hoàn tất: lời nhắn tiếp tục được sao chép. Dán vào cuộc trò chuyện mới, AI sẽ tự đọc bộ nhớ dự án.')
       : 'Bấm Hoàn tất: toàn bộ ngữ cảnh được sao chép và thư mục file được mở. Dán vào cuộc trò chuyện mới và kéo các file vào.' }));
 
@@ -471,9 +521,10 @@ function renderMove(id) {
       moveWatch = null;
       if (!hasBridge(r.to)) R.openFiles(p.id);
       moveAuto = null;
+      if (r.canSend) return resumeSendDialog(p, r.to, r.prompt, 'Đã chuyển xong');
       openModal('Đã chuyển xong', [
         h('p', {}, r.autoSent
-          ? `Dự án đã thuộc ${r.to ? r.to.name : '?'}. NuaXospt đã mở chat mới và gửi lời nhắn "làm tiếp". Hãy chắc là bạn đã đăng nhập đúng tài khoản ${r.to ? r.to.name : ''}.`
+          ? `Dự án đã thuộc ${r.to ? r.to.name : '?'}. NuaXospt đã mở chat mới và gửi lời nhắn "làm tiếp". Hãy chắc là bạn đã đăng nhập đúng tài khoản ${r.to ? r.to.name : ''}. Nếu chat mới nằm nhầm trong một Project của Claude, vào Cài đặt chọn "Để tôi mở đúng chỗ rồi bấm Gửi".`
           : `Dự án đã thuộc ${r.to ? r.to.name : '?'}. Lời nhắn sau đã được sao chép, dán vào cuộc trò chuyện mới:`),
         h('pre', { class: 'prompt', text: r.prompt }),
       ], [h('button', { class: 'primary', onclick: closeModal }, 'Xong')]);
@@ -495,6 +546,10 @@ function settingsDialog() {
   const login = h('input', { type: 'checkbox', checked: st.openAtLogin });
   const autoPaste = h('input', { type: 'checkbox', checked: st.autoPaste });
   const autoCli = h('input', { type: 'checkbox', checked: st.autoCliHandoff });
+  const resumeMode = h('select', {},
+    h('option', { value: 'ask', text: 'Để tôi mở đúng chỗ trong Claude rồi bấm Gửi (khuyên dùng)' }),
+    h('option', { value: 'newchat', text: 'Tự mở chat mới bằng Cmd+N (có thể rơi vào Project Claude đang mở)' }));
+  resumeMode.value = st.resumeMode || 'ask';
   const bridges = ['claude-desktop', 'claude-code', 'codex'].map((k) => {
     const s = S.integrations[k];
     return h('div', { class: 'bridge-row' },
@@ -523,6 +578,8 @@ function settingsDialog() {
       h('button', { class: 'link', onclick: () => R.openAccessibility() }, st.accessibility ? 'Mở cài đặt' : 'Cấp quyền'),
       ' · ',
       h('button', { class: 'link', onclick: () => safe(() => R.testPaste()).then((r) => r && toast(r.ok ? 'Đã thử dán vào Claude (không gửi)' : `Chưa được: ${r.error || ''}`, !r.ok)) }, 'Thử dán vào Claude')),
+    h('label', {}, 'Sau khi chuyển, chat làm tiếp mở ở đâu'), resumeMode,
+    h('p', { class: 'muted small-text', text: 'Trong Claude Desktop, Cmd+N mở chat mới bên trong Project Claude đang mở. Chọn cách đầu để không bao giờ rơi nhầm Project.' }),
     h('label', { class: 'inline check' }, autoCli, ' Tự nhờ Claude Code / Codex ghi bàn giao khi tới ngưỡng (không cần mở cửa sổ)'),
     h('p', { class: 'muted small-text' }, `Lần chụp gần nhất: ${st.lastDailyRun || 'chưa có'} · Dữ liệu nằm tại ${S.home}`),
     h('h3', { text: 'Dùng chung giữa các dự án' }),
@@ -533,7 +590,7 @@ function settingsDialog() {
     h('button', { onclick: () => safe(() => R.runDailyNow(), 'Đã chụp lại tất cả dự án').then(refresh) }, 'Chụp ngay'),
     h('button', { title: 'Dựng tóm tắt từ lịch sử Claude Code/Codex cho mọi dự án ngay bây giờ', onclick: () => safe(() => R.autoSaveNow(), 'Đã lưu').then(refresh) }, 'Lưu ngay'),
     h('button', { class: 'primary', onclick: async () => {
-      const r = await safe(() => R.updateSettings({ dailyTime: time.value, usageThreshold: Number(thr.value), keepSnapshots: Number(keep.value), openAtLogin: login.checked, autoPaste: autoPaste.checked, autoCliHandoff: autoCli.checked }), 'Đã lưu cài đặt');
+      const r = await safe(() => R.updateSettings({ dailyTime: time.value, usageThreshold: Number(thr.value), keepSnapshots: Number(keep.value), openAtLogin: login.checked, autoPaste: autoPaste.checked, autoCliHandoff: autoCli.checked, resumeMode: resumeMode.value }), 'Đã lưu cài đặt');
       if (r) closeModal();
     } }, 'Lưu'),
   ]);
