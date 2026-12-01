@@ -314,7 +314,7 @@ async function permsPage(el) {
       h('ul', { class: 'small-text' },
         h('li', { text: 'Xoá dự án trên NuaXospt KHÔNG BAO GIỜ xoá thư mục làm việc của bạn trên ổ cứng.' }),
         h('li', { text: 'API key được mã hoá bằng macOS Keychain — không bao giờ vào bản sao lưu hay gửi cho AI.' }),
-        h('li', { text: 'Cầu nối MCP luôn tạo bản dự phòng (.bak-nuaxospt) trước khi ghi vào file cấu hình của app AI.' }))));
+        h('li', { text: 'Cầu nối MCP luôn tạo bản dự phòng (.bak-nuaxospt) trước khi ghi vào file cấu hình của app AI.' })))));
 }
 
 // ---------- Thanh trạng thái gọn trên đỉnh ----------
