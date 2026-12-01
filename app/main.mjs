@@ -108,6 +108,14 @@ async function maybeAutoCliHandoffs() {
   }
 }
 let win = null;
+// Trên Mac đóng cửa sổ nhưng app vẫn chạy nền: luôn kiểm tra cửa sổ còn sống trước khi dùng.
+const winAlive = () => !!win && !win.isDestroyed();
+function showWindow() {
+  if (!winAlive()) return createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
 let autoSave = { active: false, reason: '', lastRunAt: null, lastSavedAt: null, saved: [] };
 
 // Lệnh để Claude Desktop / Claude Code / Codex chạy cầu nối MCP: chính app này ở chế độ Node.
@@ -183,11 +191,11 @@ const handlers = {
   updateProject: ({ id, patch }) => store.updateProject(id, patch),
   readDocs: (id) => store.readProjectDocs(id),
   pickFolder: async () => {
-    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+    const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }) : dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] }));
     return r.canceled ? null : r.filePaths[0];
   },
   addFiles: async (id) => {
-    const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
+    const r = await (winAlive() ? dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] }) : dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] }));
     if (r.canceled) return 0;
     const dest = store.projectPaths(id).files;
     fs.mkdirSync(dest, { recursive: true });
@@ -281,7 +289,7 @@ function notify(key, title, body) {
   if (notified.has(key) || !Notification.isSupported()) return;
   notified.add(key);
   const n = new Notification({ title, body });
-  n.on('click', () => win?.show());
+  n.on('click', () => showWindow());
   n.show();
 }
 
@@ -317,7 +325,7 @@ function tick() {
   } catch (e) {
     console.error('Tự lưu lỗi:', e);
   }
-  win?.webContents.send('relay:changed');
+  if (winAlive() && !win.webContents.isDestroyed()) win.webContents.send('relay:changed');
 }
 
 function createWindow() {
@@ -336,6 +344,9 @@ function createWindow() {
       sandbox: true,
     },
   });
+  win.on('closed', () => {
+    win = null;
+  });
   win.loadFile(path.join(here, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -347,17 +358,15 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-    }
+    if (app.isReady()) showWindow();
   });
   app.whenReady().then(() => {
     createWindow();
     setTimeout(tick, 3000);
     setInterval(tick, 120_000);
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (!winAlive()) createWindow();
+      else showWindow();
     });
   });
   // Trên Mac giữ app chạy nền khi đóng cửa sổ để vẫn chụp hằng ngày và nhắc khi sắp hết lượt.
