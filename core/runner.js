@@ -5,17 +5,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { looksExhausted } from './tools.js';
 
-// ---------- tiến trình đang chạy (cho nút Dừng tất cả) ----------
+// ---------- tiến trình đang chạy (cho nút Dừng tất cả & Ngắt riêng một luồng) ----------
 const running = new Set();
+const byKey = new Map();
+const aborted = new WeakSet();
+
+export function stopProcess(key) {
+  const c = byKey.get(key);
+  if (!c) return false;
+  aborted.add(c);
+  try {
+    c.kill('SIGTERM');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function stopAllProcesses() {
   let n = 0;
   for (const c of running) {
+    aborted.add(c);
     try {
       c.kill('SIGTERM');
       n++;
     } catch { /* đã dừng */ }
   }
   running.clear();
+  byKey.clear();
   return n;
 }
 export const runningCount = () => running.size;
@@ -103,7 +120,7 @@ function lastJson(out) {
  * Chạy một lượt CLI. Trả về { ok, text, conversation, exhausted, error, stdout, stderr, code }.
  * cli: tên lệnh (agy, claude, codex, gemini); bin: đường dẫn đầy đủ của lệnh.
  */
-export function runCli({ cli, bin, prompt, model = '', conversation = null, cwd = null, timeoutMs = 20 * 60_000, env = {} }) {
+export function runCli({ cli, bin, prompt, model = '', conversation = null, cwd = null, timeoutMs = 20 * 60_000, env = {}, key = null }) {
   const ad = CLI_ADAPTERS[cli];
   if (!ad) return Promise.resolve({ ok: false, error: `Chưa hỗ trợ chạy nền với "${cli}"` });
   if (!bin) return Promise.resolve({ ok: false, error: `Không tìm thấy lệnh "${cli}" trên máy. Cài công cụ này hoặc tắt trong Kho công cụ.` });
@@ -114,6 +131,7 @@ export function runCli({ cli, bin, prompt, model = '', conversation = null, cwd 
     let done = false;
     const child = spawn(bin, args, { cwd: cwd && fs.existsSync(cwd) ? cwd : undefined, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     running.add(child);
+    if (key) byKey.set(key, child);
     const timer = setTimeout(() => {
       try { child.kill('SIGTERM'); } catch { /* bỏ qua */ }
     }, timeoutMs);
@@ -124,16 +142,18 @@ export function runCli({ cli, bin, prompt, model = '', conversation = null, cwd 
       done = true;
       clearTimeout(timer);
       running.delete(child);
+      if (key && byKey.get(key) === child) byKey.delete(key);
       const parsed = ad.parse(stdout);
       const all = `${parsed.text || ''}\n${stderr}`;
       const ok = code === 0 && parsed.ok;
       resolve({
         ...parsed,
         ok,
+        aborted: aborted.has(child),
         code,
         stdout: stdout.slice(-20000),
         stderr: stderr.slice(-8000),
-        exhausted: !ok && looksExhausted(all),
+        exhausted: !ok && !aborted.has(child) && looksExhausted(all),
         error: ok ? null : (err?.message || parsed.text || stderr || `Lệnh kết thúc với mã ${code}`).slice(-3000),
       });
     };

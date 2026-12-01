@@ -433,35 +433,63 @@ async function permsPage(el) {
     const r = await safe(() => R.testAutomation());
     if (r) toast(r.ok ? 'Tự động hoá hoạt động' : `Chưa được: ${r.error || ''}`, !r.ok);
   } }, 'Thử');
+  const ap = S.autopilot || {};
+  const apOn = h('input', { type: 'checkbox', checked: !!ap.enabled, onchange: (e) => safe(() => R.setAutopilot({ enabled: e.target.checked }), e.target.checked ? 'Đã bật Chế độ rảnh tay' : 'Đã tắt Chế độ rảnh tay').then(() => refresh(true)) });
+  const apJobs = h('input', { type: 'checkbox', checked: ap.autoApproveJobs !== false, onchange: (e) => safe(() => R.setAutopilot({ autoApproveJobs: e.target.checked })).then(() => refresh(true)) });
+  const apSwitch = h('input', { type: 'checkbox', checked: ap.autoSwitchTool !== false, onchange: (e) => safe(() => R.setAutopilot({ autoSwitchTool: e.target.checked })).then(() => refresh(true)) });
+  const apApps = h('input', { type: 'checkbox', checked: ap.autoAcceptApps !== false, onchange: (e) => safe(() => R.setAutopilot({ autoAcceptApps: e.target.checked })).then(() => refresh(true)) });
+  const apAppList = h('input', { type: 'text', value: (ap.apps || ['Claude', 'Antigravity', 'Cursor']).join(', '), placeholder: 'Claude, Antigravity, Cursor' });
+  apAppList.addEventListener('change', () => safe(() => R.setAutopilot({ apps: apAppList.value }), 'Đã lưu danh sách app'));
   fill(el, h('div', { class: 'project-page' },
-    h('div', { class: 'pp-head' }, h('h2', { text: '🔐 Quyền hệ thống' }), h('button', { class: 'small', onclick: () => permsPage(el) }, '↻ Kiểm tra lại')),
+    h('div', { class: 'pp-head' }, h('h2', { text: '🔐 Quyền hệ thống & Tự động phê duyệt' }), h('button', { class: 'small', onclick: () => permsPage(el) }, '↻ Kiểm tra lại')),
+    h('section', { class: 'panel' + (ap.enabled ? ' autopilot-on' : '') },
+      h('div', { class: 'ms-head' },
+        h('h3', { text: '🤖 Chế độ rảnh tay (Tự động phê duyệt)' }),
+        ap.enabled ? h('span', { class: 'badge ok', text: `Đang bật${ap.accepted ? ` · đã tự bấm ${ap.accepted} lần` : ''}` }) : h('span', { class: 'badge', text: 'Đang tắt' })),
+      h('p', { class: 'muted small-text', text: 'Khi bạn cho phép, NuaXospt tự phê duyệt các yêu cầu của công cụ AI để bạn rảnh tay đi làm việc khác. Mọi lần tự duyệt đều ghi vào ~/NuaXospt/ACTIONS.md; bấm ⏹ Dừng tất cả trên thanh tiêu đề để dừng ngay.' }),
+      h('label', { class: 'inline check' }, apOn, h('b', { text: ' Bật tự động phê duyệt tất cả yêu cầu của công cụ AI' })),
+      h('div', { class: 'ap-opts' },
+        h('label', { class: 'inline check small-text' }, apJobs, ' Tự duyệt việc con trong NuaXospt (không dừng chờ bấm "Duyệt & chạy")'),
+        h('label', { class: 'inline check small-text' }, apSwitch, ' Tự chuyển sang công cụ dự phòng còn token khi hết token'),
+        h('label', { class: 'inline check small-text' }, apApps, ' Tự bấm Allow / Accept trong cửa sổ app AI (cần quyền Trợ năng bên dưới)'),
+        h('div', { class: 'inline small-text', style: 'margin-top:6px' }, h('span', { class: 'muted', text: 'Chỉ tự bấm trong các app:' }), apAppList))),
     h('p', { class: 'muted small-text', text: 'macOS không cho app tự cấp quyền: bấm từng nút, bật NuaXospt trong Cài đặt hệ thống (một lần), rồi quay lại bấm Kiểm tra lại. Với bản chạy thử, quyền gắn với "NuaXospt" trong /tmp; sau khi đóng gói cần cấp lại cho bản trong Applications.' }),
     h('section', { class: 'panel' },
       row('fullDisk', 'Truy cập toàn bộ ổ đĩa', 'Đọc/ghi mọi thư mục: Downloads, Desktop, ổ ngoài… Tự bắt file vừa tải về từ ChatGPT/Gemini.', st.fullDisk),
-      row('accessibility', 'Trợ năng', 'Gõ phím, bấm nút, dán lời nhắn vào app AI khác.', st.accessibility),
+      row('accessibility', 'Trợ năng', 'Gõ phím, bấm nút, dán lời nhắn và tự bấm Allow/Accept trong app AI khi bật Chế độ rảnh tay.', st.accessibility),
       row('automation', 'Tự động hoá (Apple Events)', 'Điều khiển từng app: System Events, Finder, Chrome, ChatGPT… macOS hỏi riêng từng app lần đầu.', st.automation, autoBtn),
       row('screen', 'Ghi màn hình', 'Chụp cửa sổ app khác khi cần lấy kết quả không tải về được.', st.screen)),
     h('section', { class: 'panel' }, h('h3', { text: 'Lớp an toàn (luôn bật)' }),
       h('ul', { class: 'small-text' },
-        h('li', { text: 'Điều phối viên chỉ sửa file trong thư mục dự án; xoá/ghi đè/gửi ra ngoài/thanh toán thì phải hỏi bạn.' }),
+        h('li', { text: 'Tự bấm Allow/Accept CHỈ hoạt động trong các app AI được liệt kê và khớp chính xác tên nút an toàn.' }),
         h('li', { text: 'Xoá dự án chỉ chuyển hồ sơ NuaXospt vào Thùng rác, không bao giờ xoá thư mục làm việc.' }),
-        h('li', { text: 'Mọi hành động được ghi vào nhật ký (~/NuaXospt/ACTIONS.md và nhật ký từng dự án).' }),
-        h('li', { text: 'Nút ⏹ Dừng tất cả trên thanh tiêu đề dừng ngay Điều phối viên và mọi việc đang chạy.' }),
+        h('li', { text: 'Mọi hành động và lần tự duyệt được ghi vào nhật ký (~/NuaXospt/ACTIONS.md và nhật ký từng dự án).' }),
+        h('li', { text: 'Nút ⏹ Dừng tất cả trên thanh tiêu đề dừng ngay mọi luồng, việc con và tạm dừng tự duyệt.' }),
         h('li', { text: 'API key không bao giờ gửi cho AI, không ghi vào nhật ký hay bản sao lưu.' })))));
 }
 
-// ---------- thanh tiêu đề: Dừng tất cả + trạng thái sao lưu ----------
+// ---------- thanh tiêu đề: Rảnh tay + Sao lưu + Dừng tất cả ----------
 function renderTopStatus() {
   const box = $('#top-status');
   if (!box || !S) return;
   const r = S.running || {};
   const busy = (r.processes || 0) + (r.chats || 0) + (r.jobs || 0);
   const b = S.backup || {};
+  const ap = S.autopilot || {};
   const old = !b.lastBackupAt || Date.now() - Date.parse(b.lastBackupAt) > 24 * 3600_000;
   fill(box,
+    h('button', {
+      class: 'small' + (ap.enabled ? ' autopilot-btn' : ''),
+      title: ap.enabled ? 'Chế độ rảnh tay đang bật (tự duyệt việc con & tự bấm Accept trong app AI). Bấm để tắt.' : 'Bật Chế độ rảnh tay: tự động phê duyệt yêu cầu của công cụ AI',
+      onclick: async () => {
+        const next = !ap.enabled;
+        await safe(() => R.setAutopilot({ enabled: next }), next ? '🤖 Đã bật Chế độ rảnh tay (tự động phê duyệt)' : 'Đã tắt Chế độ rảnh tay');
+        refresh(true);
+      },
+    }, ap.enabled ? `🤖 Rảnh tay: BẬT${ap.accepted ? ` (${ap.accepted})` : ''}` : '🤖 Rảnh tay: Tắt'),
     h('button', { class: 'small' + (b.failed || (old && b.targets) ? ' warn-btn' : ''), title: 'Sao lưu', onclick: () => go({ name: 'backup' }) },
       `☁︎ ${b.lastBackupAt ? ago(b.lastBackupAt) : 'chưa sao lưu'}${b.failed ? ' ⚠️' : ''}`),
-    h('button', { class: 'small stop-btn' + (busy ? ' active' : ''), title: 'Dừng ngay Điều phối viên và mọi việc đang chạy', onclick: async () => {
+    h('button', { class: 'small stop-btn' + (busy ? ' active' : ''), title: 'Dừng ngay mọi luồng và việc đang chạy', onclick: async () => {
       if (!confirm('Dừng tất cả việc đang chạy?')) return;
       const x = await safe(() => R.stopAll());
       if (x) toast(`Đã dừng ${x.processes} tiến trình, huỷ ${x.jobs} việc`);
@@ -490,13 +518,22 @@ function newThreadForm(p, T, onDone, compact = false) {
   const msg = h('textarea', { placeholder: 'Tin nhắn đầu tiên cho luồng này… (có thể để trống)' });
   msg.style.minHeight = compact ? '70px' : '100px';
   const create = async () => {
+    // Nếu dán danh sách nhiều việc và chưa đặt tên riêng: tự tách thành nhiều luồng song song (0 token).
+    if (!title.value.trim() && msg.value.includes('\n')) {
+      const r = await safe(() => R.smartSend({ id: p.id, currentTid: null, text: msg.value }));
+      if (r) {
+        toast(r.reason || 'Đã mở luồng');
+        onDone({ id: r.threadId });
+      }
+      return;
+    }
     const t = await safe(() => R.createThread({ id: p.id, title: title.value || null, toolId: tool.value, model: model.value, isolate: iso.checked, message: msg.value }), 'Đã mở luồng');
     if (t) onDone(t);
   };
   msg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) create(); });
   return h('div', { class: 'panel new-thread' },
     h('h3', { text: '➕ Luồng mới' }),
-    h('p', { class: 'muted small-text', text: 'Mỗi luồng là một cuộc trò chuyện riêng với một công cụ, chạy song song với các luồng khác. NuaXospt điều phối và gom kết quả mà không tốn token.' }),
+    h('p', { class: 'muted small-text', text: 'Mỗi luồng chạy song song với các luồng khác. Mẹo: dán danh sách nhiều việc (1. ... 2. ... 3. ...) và để trống tên luồng để NuaXospt tự tách thành nhiều luồng chạy song song (0 token).' }),
     title,
     h('div', { class: 'row', style: 'margin-top:8px' }, tool, model),
     h('label', { class: 'inline check small-text', title: 'Thư mục chính là kho git: mỗi luồng làm trên một nhánh riêng (git worktree), xong mới gộp — các luồng không giẫm chân nhau' }, iso, ' Làm trong nhánh riêng (git) để chạy song song an toàn'),
@@ -510,10 +547,28 @@ async function threadsTab(body, p) {
   let sel = view.thread && list.some((t) => t.id === view.thread) ? view.thread : null;
   if (!sel && list.length && view.thread !== 'new') sel = list[0].id;
   const pick = (tid) => { view = { ...view, thread: tid }; localStorage.setItem('nx-view', JSON.stringify(view)); render(true); };
+  const rt = S.routing || { mode: 'fast', maxParallel: 4 };
+  const modeBar = h('div', { class: 'route-bar' },
+    h('button', {
+      class: 'small' + (rt.mode === 'fast' ? ' active' : ''),
+      title: 'Nhanh tối đa: việc không liên quan tự mở luồng mới chạy song song',
+      onclick: () => safe(() => R.setRouting({ mode: 'fast' }), 'Chế độ Nhanh: chạy song song tối đa').then(() => refresh(true)),
+    }, '⚡ Nhanh'),
+    h('button', {
+      class: 'small' + (rt.mode === 'save' ? ' active' : ''),
+      title: 'Tiết kiệm token: dùng lại luồng đang rảnh thay vì mở luồng mới',
+      onclick: () => safe(() => R.setRouting({ mode: 'save' }), 'Chế độ Tiết kiệm token: tái sử dụng luồng rảnh').then(() => refresh(true)),
+    }, '💰 Tiết kiệm'),
+    h('select', {
+      class: 'small-select',
+      title: 'Số luồng tối đa chạy song song cùng lúc',
+      onchange: (e) => safe(() => R.setRouting({ maxParallel: Number(e.target.value) }), `Tối đa ${e.target.value} luồng song song`).then(() => refresh(true)),
+    }, [2, 4, 6, 8].map((n) => h('option', { value: String(n), selected: rt.maxParallel === n }, `${n} luồng`))));
   const side = h('div', { class: 'thread-list' },
     h('button', { class: 'primary small new-btn', onclick: () => pick('new') }, '+ Luồng mới'),
+    modeBar,
     list.length ? list.map((t) => h('button', { class: 'thread-item' + (t.id === sel ? ' active' : ''), onclick: () => pick(t.id) },
-      h('div', { class: 'ti-title' }, `${t.busy ? '⏳' : T_ICON[t.status] || '⚪️'} `, h('span', { text: t.title })),
+      h('div', { class: 'ti-title' }, `${t.busy ? '⏳' : T_ICON[t.status] || '⚪️'} `, h('span', { text: t.title }), t.queue?.length ? h('span', { class: 'tab-count', text: `+${t.queue.length}` }) : null),
       h('div', { class: 'muted small-text ti-sub', text: `${t.toolLabel || t.toolId}${t.worktree ? ' · nhánh riêng' : ''}${t.tokens ? ` · ${(t.tokens / 1000).toFixed(1)}k token` : ''}` }))) : h('p', { class: 'muted small-text', text: 'Chưa có luồng nào.' }),
     list.length > 1 ? h('p', { class: 'muted small-text', text: `${list.filter((t) => t.busy || t.status === 'running').length} đang chạy · ${list.filter((t) => t.status === 'waiting').length} chờ bạn` }) : null);
   const main = h('div', { class: 'thread-main' });
@@ -537,13 +592,45 @@ async function threadsTab(body, p) {
   }
   if (!messages.length) list2.append(h('div', { class: 'chat-empty' }, h('p', { class: 'muted', text: 'Gửi tin nhắn đầu tiên cho luồng này.' })));
   if (busy) list2.append(h('div', { class: 'bubble assistant typing' }, h('span', { class: 'dots', text: `${t.toolLabel || 'Công cụ'} đang làm` })));
-  const input = h('textarea', { class: 'chat-input', placeholder: busy ? 'Luồng đang chạy… (bạn vẫn có thể mở luồng khác)' : t.mode === 'paste' ? `Nhắn tiếp — NuaXospt sẽ dán vào ${t.toolLabel}` : 'Nhắn cho luồng… (Enter để gửi, Shift+Enter xuống dòng)' });
+  const queueBox = t.queue?.length ? h('div', { class: 'queue-box' },
+    h('div', { class: 'row' },
+      h('b', { class: 'small-text', text: `⏳ Đang xếp hàng (${t.queue.length} tin — tự gộp thành 1 lượt ngay khi xong để tiết kiệm token):` }),
+      h('button', { class: 'small primary', title: 'Dừng lượt đang chạy và làm ngay các tin xếp hàng', onclick: () => safe(() => R.interruptThread({ id: p.id, tid: t.id }), '⚡ Đã ngắt lượt, đang chạy lệnh mới').then(() => render(true)) }, '⚡ Ngắt lượt & làm ngay'),
+      h('button', { class: 'small', onclick: () => safe(() => R.clearThreadQueue({ id: p.id, tid: t.id }), 'Đã xoá hàng chờ').then(() => render(true)) }, 'Xoá')),
+    h('ul', { class: 'plain small-text' }, t.queue.map((q) => h('li', { text: `• ${q.text}` })))) : null;
+  const input = h('textarea', {
+    class: 'chat-input',
+    placeholder: busy
+      ? 'Luồng đang chạy — cứ nhắn thêm: liên quan thì xếp hàng gộp lượt, việc khác tự mở luồng song song (Enter gửi)'
+      : t.mode === 'paste' ? `Nhắn tiếp — NuaXospt sẽ dán vào ${t.toolLabel}` : 'Nhắn cho luồng… (Enter để gửi, Shift+Enter xuống dòng)',
+  });
   const send = async () => {
     const text = input.value.trim();
     if (!text) return;
     input.value = '';
     input.blur();
-    if (!(await safe(() => R.sendThread({ id: p.id, tid: t.id, text })))) input.value = text;
+    const res = await safe(() => R.smartSend({ id: p.id, currentTid: t.id, text }));
+    if (!res) {
+      input.value = text;
+      return;
+    }
+    if (res.action === 'queue') toast('⏳ Liên quan tới việc đang làm — đã xếp hàng (tự gộp gửi ngay khi xong)');
+    else if (res.action === 'new') {
+      toast(`⚡ Việc mới — mở luồng song song "${res.title}" (${res.toolLabel})`);
+      pick(res.threadId);
+      return;
+    } else if (res.action === 'send' && res.threadId !== t.id) {
+      toast(res.reason || 'Đã chuyển sang luồng rảnh');
+      pick(res.threadId);
+      return;
+    }
+    render(true);
+  };
+  const interruptNow = async () => {
+    const text = input.value.trim();
+    input.value = '';
+    input.blur();
+    await safe(() => R.interruptThread({ id: p.id, tid: t.id, text }), '⚡ Đã ngắt lượt và chạy lệnh mới');
     render(true);
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
@@ -584,8 +671,13 @@ async function threadsTab(body, p) {
         h('button', { class: 'small', title: 'Ẩn luồng khỏi danh sách (dữ liệu vẫn giữ)', onclick: () => confirm(`Lưu trữ luồng "${t.title}"?`) && safe(() => R.archiveThread({ id: p.id, tid: t.id }), 'Đã lưu trữ').then(() => { view = { ...view, thread: null }; render(true); }) }, 'Lưu trữ'))),
     t.note ? h('p', { class: 'muted small-text', text: t.note }) : null,
     list2,
+    queueBox,
     reply,
-    h('div', { class: 'chat-compose' }, input, h('button', { class: 'primary', disabled: busy, onclick: send }, 'Gửi')));
+    h('div', { class: 'chat-compose' },
+      input,
+      h('div', { class: 'compose-btns' },
+        h('button', { class: 'primary', onclick: send }, busy ? 'Gửi thông minh' : 'Gửi'),
+        busy ? h('button', { class: 'small', title: 'Dừng lượt đang chạy và thực hiện ngay lệnh này', onclick: interruptNow }, '⚡ Ngắt & làm ngay') : null)));
   list2.scrollTop = list2.scrollHeight;
 }
 

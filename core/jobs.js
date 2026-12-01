@@ -5,6 +5,7 @@ import path from 'node:path';
 import { projectDir, relayHome } from './paths.js';
 import { requireProject, getProject, appendLog, setActivity, slugify } from './store.js';
 import { pickTool, getTool } from './tools.js';
+import { autopilotSettings } from './autopilot.js';
 
 export const JOB_STATES = {
   queued: 'Chờ chạy',
@@ -94,6 +95,8 @@ export function createJob(projectId, { title, prompt, capability = null, toolId 
   } else {
     choice = pickTool({ capability, tools: toolsOpts?.tools });
   }
+  const ap = autopilotSettings();
+  const auto = autoApprove || (ap.enabled && ap.autoApproveJobs);
   const n = nextN(p.id);
   const job = {
     id: `${p.id}#${n}`,
@@ -105,7 +108,7 @@ export function createJob(projectId, { title, prompt, capability = null, toolId 
     toolId: choice?.tool.id || null,
     toolLabel: choice?.tool.label || null,
     mode: choice?.mode || null,
-    status: !choice ? 'failed' : choice.mode === 'paste' && !autoApprove ? 'approval' : 'queued',
+    status: !choice ? 'failed' : choice.mode === 'paste' && !auto ? 'approval' : 'queued',
     requestedBy,
     threadId,
     createdAt: now(),

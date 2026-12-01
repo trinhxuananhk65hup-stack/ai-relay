@@ -9,6 +9,8 @@
 - **🏁 Kết quả**: NuaXospt gom câu trả lời cuối (hoặc câu ghim 📌) của mọi luồng + file tài nguyên thành báo cáo `KET-QUA.md` — **bằng luật, 0 token**.
 - **Tiết kiệm token**: NuaXospt không dùng AI để điều phối; lượt đầu của luồng chỉ gửi lời mở đầu ngắn (dưới 2.000 ký tự), các lượt sau chỉ gửi tin nhắn mới (tiếp tục phiên); AI tự đọc thêm qua cầu nối khi cần. Mỗi luồng hiện số token đã dùng.
 - Việc con do một luồng giao sẽ báo kết quả về đúng luồng đó.
+- **Định tuyến thông minh (0 token):** đang có luồng chạy mà bạn nhắn thêm: liên quan thì tự xếp hàng và **gộp thành 1 lượt** ngay khi xong (hoặc bấm **⚡ Ngắt & làm ngay**); không liên quan thì tự mở luồng mới chạy song song (chế độ **⚡ Nhanh**) hoặc dùng lại luồng rảnh (chế độ **💰 Tiết kiệm token**). Dán danh sách nhiều việc (`1. ... 2. ...`) sẽ tự tách thành nhiều luồng song song (giới hạn tối đa chỉnh được 2–8 luồng).
+- **🤖 Chế độ rảnh tay (Tự động phê duyệt):** bật trên thanh tiêu đề hoặc trang **🔐 Quyền** để NuaXospt tự duyệt việc con, tự chuyển công cụ khi hết token, và tự bấm Allow/Accept trong các app AI bạn cho phép (`Claude`, `Antigravity`, `Cursor`) — mọi lần tự duyệt đều ghi vào `ACTIONS.md`, bấm **⏹ Dừng tất cả** để dừng ngay.
 
 ## Có gì trong v0.5
 

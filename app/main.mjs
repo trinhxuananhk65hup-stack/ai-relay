@@ -22,6 +22,8 @@ import * as backup from '../core/backup.js';
 import * as templates from '../core/templates.js';
 import * as checkpoints from '../core/checkpoints.js';
 import * as threads from '../core/threads.js';
+import * as router from '../core/router.js';
+import * as autopilot from '../core/autopilot.js';
 import { safeStorage, webContents } from 'electron';
 import os from 'node:os';
 
@@ -242,6 +244,8 @@ function fullState() {
       const b = backup.backupSettings();
       return { targets: b.targets.length, lastBackupAt: b.lastBackupAt, failed: b.lastResults.some((x) => !x.ok) };
     })(),
+    routing: router.routingSettings(),
+    autopilot: { ...autopilot.autopilotSettings(), accepted: autopilotAccepted, pendingThreads: pendingThreads.length },
     running: { processes: runner.runningCount(), chats: chatBusy.size + threadBusy.size, jobs: jobBusy.size },
   };
 }
@@ -297,20 +301,56 @@ function startChat(projectId, text) {
   return { started: true };
 }
 
-// ---------- luồng song song ----------
+// ---------- luồng song song (hàng chờ, ngắt lượt, giới hạn song song, tự định tuyến) ----------
 const threadBusy = new Set(); // "<dự án>/<luồng>" đang chạy một lượt
+const pendingThreads = []; // hàng chờ khi vượt quá số luồng song song tối đa (maxParallel)
+let autopilotAccepted = 0;
+let acceptScanning = false;
 const tKey = (pid, tid) => `${pid}/${tid}`;
 function threadDeps() {
   return { findCli: automation.findCli, ensureBridge, tasks, paste: pasteToApp };
 }
+
+function drainPendingThreads() {
+  if (stopped) return;
+  const max = router.routingSettings().maxParallel;
+  while (pendingThreads.length && threadBusy.size < max) {
+    const next = pendingThreads.shift();
+    if (!threadBusy.has(tKey(next.pid, next.tid))) startThread(next.pid, next.tid, next.text, next.opts);
+  }
+}
+
 function startThread(pid, tid, text, opts = {}) {
   const k = tKey(pid, tid);
-  if (threadBusy.has(k)) throw new Error('Luồng này đang chạy lượt trước, đợi một chút (các luồng khác vẫn chạy song song được).');
+  if (threadBusy.has(k)) {
+    // Luồng đang chạy: xếp vào hàng chờ của chính luồng đó để gộp gửi ngay khi xong lượt.
+    threads.queueThreadMessage(pid, tid, text);
+    changed();
+    return { queued: true };
+  }
+  const max = router.routingSettings().maxParallel;
+  if (threadBusy.size >= max && !opts.bypassLimit) {
+    pendingThreads.push({ pid, tid, text, opts });
+    try { threads.updateThread(pid, tid, { status: 'running', note: 'Đang chờ khe chạy song song…' }); } catch { /* bỏ qua */ }
+    changed();
+    return { waitingSlot: true };
+  }
   stopped = false;
   threadBusy.add(k);
   changed();
   threads.sendThreadMessage(pid, tid, text, threadDeps(), opts)
     .then((t) => {
+      // Nếu hết token và bật chế độ rảnh tay (tự chuyển công cụ), tự đổi sang công cụ thay thế sẵn sàng.
+      const ap = autopilot.autopilotSettings();
+      if (t.exhausted && ap.enabled && ap.autoSwitchTool && !opts.switchedOnce) {
+        const alt = toolsMod.pickTool({ capability: 'code', exclude: [t.toolId], modes: ['cli', 'paste'] });
+        if (alt) {
+          threads.updateThread(pid, tid, { toolId: alt.tool.id, toolLabel: alt.tool.label, mode: alt.mode, model: '', sessionId: null, exhausted: false });
+          jobs.logAction(`Chế độ rảnh tay: tự chuyển luồng "${t.title}" sang ${alt.tool.label} vì hết token`, { projectId: pid });
+          setTimeout(() => startThread(pid, tid, text, { ...opts, switchedOnce: true }), 150);
+          return;
+        }
+      }
       if (!winAlive() || !win.isFocused()) notify(`thread-${k}-${Date.now()}`, `${store.getProject(pid)?.name || 'NuaXospt'} · ${t.title}`, t.status === 'done' ? 'Luồng đã trả lời' : t.status === 'waiting' ? 'Đã gửi, chờ bạn nộp câu trả lời' : 'Luồng gặp lỗi');
     })
     .catch((e) => {
@@ -319,22 +359,107 @@ function startThread(pid, tid, text, opts = {}) {
     })
     .finally(() => {
       threadBusy.delete(k);
+      // Nếu có tin nhắn bạn gửi thêm trong lúc luồng đang chạy (hoặc vừa bấm Ngắt lượt), gộp thành 1 lượt và chạy ngay!
+      if (!stopped) {
+        try {
+          const q = threads.takeThreadQueue(pid, tid);
+          if (q.length) {
+            const merged = router.mergeQueued(q);
+            setTimeout(() => startThread(pid, tid, merged, { bypassLimit: true }), 80);
+          }
+        } catch { /* bỏ qua */ }
+        setTimeout(drainPendingThreads, 120);
+      }
       changed();
     });
   return { started: true };
+}
+
+/** Chọn công cụ phù hợp nhất cho luồng tự mở (0 token). */
+function pickThreadTool(text) {
+  const cap = router.guessCapability(text);
+  const modes = cap === 'image' || cap === 'video' || cap === 'voice' ? ['paste', 'cli'] : ['cli', 'paste'];
+  const c = toolsMod.pickTool({ capability: cap, modes }) || toolsMod.pickTool({ modes: ['cli', 'paste'] });
+  if (!c) throw new Error('Chưa có công cụ nào dùng được. Vào Kho công cụ để kiểm tra.');
+  return c;
+}
+
+/** Gửi tin nhắn thông minh (0 token): liên quan → xếp hàng vào luồng đang chạy; không liên quan → mở luồng song song; danh sách → tách nhiều luồng. */
+function smartSend(pid, currentTid, text) {
+  const p = store.requireProject(pid);
+  const clean = String(text || '').trim();
+  if (!clean) throw new Error('Tin nhắn trống');
+  const list = threads.listThreads(p.id).map((t) => ({
+    ...t,
+    busy: threadBusy.has(tKey(p.id, t.id)),
+    recent: threads.recentUserMessages(p.id, t.id, 4),
+  }));
+  const decision = router.routeMessage(clean, { threads: list, current: currentTid || null });
+  const hasGit = !!(p.workdir && fs.existsSync(path.join(p.workdir, '.git')));
+  if (decision.action === 'send') {
+    startThread(p.id, decision.threadId, clean);
+    return { ...decision };
+  }
+  if (decision.action === 'queue') {
+    threads.queueThreadMessage(p.id, decision.threadId, clean);
+    changed();
+    return { ...decision };
+  }
+  if (decision.action === 'split') {
+    const ids = [];
+    for (const item of decision.items) {
+      const c = pickThreadTool(item.text);
+      const t = threads.createThread(p.id, { title: item.title, toolId: c.tool.id, isolate: hasGit && c.mode === 'cli' });
+      startThread(p.id, t.id, item.text);
+      ids.push(t.id);
+    }
+    return { action: 'split', threadIds: ids, threadId: ids[0], count: ids.length, reason: decision.reason };
+  }
+  // action === 'new': mở luồng mới chạy song song ngay lập tức
+  const c = pickThreadTool(clean);
+  const t = threads.createThread(p.id, { title: router.titleFrom(clean), toolId: c.tool.id, isolate: hasGit && c.mode === 'cli' });
+  startThread(p.id, t.id, clean);
+  return { action: 'new', threadId: t.id, title: t.title, toolLabel: c.tool.label, reason: decision.reason };
+}
+
+/** Ngắt lượt đang chạy của một luồng và chạy ngay lệnh mới (hoặc hàng chờ). */
+function interruptThread(pid, tid, text = '') {
+  if (String(text || '').trim()) threads.queueThreadMessage(pid, tid, String(text).trim());
+  const k = tKey(pid, tid);
+  const killed = runner.stopProcess(k);
+  if (!killed) {
+    // Luồng không còn chạy nữa: gửi luôn hàng chờ nếu có.
+    const q = threads.takeThreadQueue(pid, tid);
+    if (q.length) startThread(pid, tid, router.mergeQueued(q));
+  }
+  changed();
+  return { interrupted: killed };
 }
 
 /** Chạy các việc con đang chờ; báo cho Điều phối viên khi việc nó giao đã có kết quả. */
 async function pumpJobs() {
   if (stopped) return;
   const open = jobs.allOpenJobs(store.listProjects);
-  const busyCliProjects = new Set(open.filter((x) => x.status === 'running' && x.mode === 'cli').map((x) => x.projectId));
+  // Chế độ rảnh tay: tự duyệt các việc con đang chờ duyệt (và tự đổi công cụ nếu hết token).
+  const ap = autopilot.autopilotSettings();
+  if (ap.enabled && ap.autoApproveJobs) {
+    for (const j of open.filter((x) => x.status === 'approval')) {
+      const toolId = j.suggestTool && ap.autoSwitchTool ? j.suggestTool.id : null;
+      if (j.suggestTool && !ap.autoSwitchTool) continue;
+      try {
+        jobs.approveJob(j.id, { toolId });
+        jobs.logAction(`Chế độ rảnh tay: tự duyệt việc #${j.n} "${j.title}"${toolId ? ` (chuyển sang ${j.suggestTool.label})` : ''}`, { projectId: j.projectId });
+      } catch { /* bỏ qua */ }
+    }
+  }
+  const latestOpen = jobs.allOpenJobs(store.listProjects);
+  const busyCliProjects = new Set(latestOpen.filter((x) => x.status === 'running' && x.mode === 'cli').map((x) => x.projectId));
   // Luồng đang chạy thẳng trong thư mục chính (không nhánh riêng) cũng chiếm thư mục đó.
   for (const k of threadBusy) {
     const [pid, tid] = k.split('/');
     try { if (!threads.getThread(pid, tid).worktree) busyCliProjects.add(pid); } catch { /* bỏ qua */ }
   }
-  for (const j of open.filter((x) => x.status === 'queued' && !jobBusy.has(x.id))) {
+  for (const j of latestOpen.filter((x) => x.status === 'queued' && !jobBusy.has(x.id))) {
     // Mỗi dự án chỉ chạy một việc CLI một lúc, để hai AI không sửa cùng thư mục cùng lúc.
     if (j.mode === 'cli' && (busyCliProjects.has(j.projectId) || chatBusy.has(j.projectId))) continue;
     if (j.mode === 'cli') busyCliProjects.add(j.projectId);
@@ -374,6 +499,7 @@ async function pumpJobs() {
 
 function stopAll() {
   stopped = true;
+  pendingThreads.length = 0;
   const n = runner.stopAllProcesses();
   let c = 0;
   for (const j of jobs.allOpenJobs(store.listProjects)) {
@@ -385,6 +511,24 @@ function stopAll() {
   jobs.logAction(`Dừng tất cả: ${n} tiến trình, ${c} việc con`);
   changed();
   return { processes: n, jobs: c };
+}
+
+/** Quét và tự bấm Allow/Accept trong các app AI được bạn cho phép (khi bật Chế độ rảnh tay). */
+async function autopilotTick() {
+  if (stopped || acceptScanning) return;
+  const ap = autopilot.autopilotSettings();
+  if (!ap.enabled || !ap.autoAcceptApps || !accessibilityOk(false)) return;
+  acceptScanning = true;
+  try {
+    const r = await autopilot.scanAndAcceptApps({ settings: ap });
+    if (r.clicked) {
+      autopilotAccepted++;
+      jobs.logAction(`Chế độ rảnh tay: tự bấm "${r.button}" trong ${r.app}`);
+      changed();
+    }
+  } catch { /* bỏ qua */ } finally {
+    acceptScanning = false;
+  }
 }
 
 // ---------- theo dõi Downloads: bắt file vừa tải về cho việc đang chờ kết quả ----------
@@ -708,6 +852,31 @@ const handlers = {
     if (!String(text || '').trim()) throw new Error('Tin nhắn trống');
     return startThread(id, tid, String(text).trim());
   },
+  smartSend: ({ id, currentTid, text }) => smartSend(id, currentTid, text),
+  interruptThread: ({ id, tid, text }) => interruptThread(id, tid, text),
+  clearThreadQueue: ({ id, tid }) => {
+    const r = threads.clearThreadQueue(id, tid);
+    changed();
+    return r;
+  },
+  setRouting: (patch) => {
+    const r = router.setRoutingSettings(patch);
+    drainPendingThreads();
+    changed();
+    return r;
+  },
+  setAutopilot: (patch) => {
+    const r = autopilot.setAutopilotSettings(patch);
+    if (r.enabled) {
+      stopped = false;
+      jobs.logAction(`Bật chế độ rảnh tay (tự duyệt việc: ${r.autoApproveJobs ? 'có' : 'không'}, tự bấm Accept trong app AI: ${r.autoAcceptApps ? 'có' : 'không'}, tự đổi công cụ khi hết token: ${r.autoSwitchTool ? 'có' : 'không'})`);
+      setTimeout(() => pumpJobs().catch(() => {}), 200);
+    } else {
+      jobs.logAction('Tắt chế độ rảnh tay');
+    }
+    changed();
+    return r;
+  },
   submitThreadReply: async ({ id, tid, text, paths, pick }) => {
     let files = (paths || []).map((f) => ({ from: f }));
     if (pick) {
@@ -908,6 +1077,7 @@ if (!app.requestSingleInstanceLock()) {
     setTimeout(tick, 3000);
     setInterval(tick, 120_000);
     setInterval(() => pumpJobs().catch((e) => console.error('Chạy việc lỗi:', e)), 3000);
+    setInterval(() => autopilotTick().catch(() => {}), 3500);
     watchDownloads();
     app.on('activate', () => {
       if (!winAlive()) createWindow();

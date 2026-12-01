@@ -72,6 +72,34 @@ export function readThreadChat(pid, tid, { limit = 300 } = {}) {
   }
 }
 
+export function recentUserMessages(pid, tid, n = 4) {
+  return readThreadChat(pid, tid, { limit: 40 })
+    .filter((m) => m.role === 'user')
+    .slice(-n)
+    .map((m) => m.text);
+}
+
+/** Xếp tin nhắn vào hàng chờ của luồng đang chạy (sẽ gộp thành 1 lượt khi lượt hiện tại xong). */
+export function queueThreadMessage(pid, tid, text) {
+  const t = getThread(pid, tid);
+  const clean = String(text || '').trim();
+  if (!clean) throw new Error('Tin nhắn trống');
+  const queue = [...(t.queue || []), { at: now(), text: clean }];
+  return updateThread(pid, tid, { queue });
+}
+
+export function takeThreadQueue(pid, tid) {
+  const t = getThread(pid, tid);
+  const q = t.queue || [];
+  if (!q.length) return [];
+  updateThread(pid, tid, { queue: [] });
+  return q;
+}
+
+export function clearThreadQueue(pid, tid) {
+  return updateThread(pid, tid, { queue: [] });
+}
+
 function appendThreadChat(pid, tid, msg) {
   const m = { at: now(), ...msg };
   fs.mkdirSync(tDir(pid, tid), { recursive: true });
@@ -255,12 +283,17 @@ export async function sendThreadMessage(pid, tid, text, deps, { system = false }
   const started = now();
   // Biến môi trường để cầu nối MCP (chạy dưới CLI) biết việc con thuộc luồng nào.
   const env = { NUAXOSPT_PROJECT: p.id, NUAXOSPT_THREAD: t.id };
-  let r = await runCli({ cli: tool.cli, bin: tool.cliPath, prompt, model: t.model || tool.model, conversation: t.sessionId, cwd, env });
-  if (!r.ok && t.sessionId && !r.exhausted && /conversation|session|not found|resume/i.test(r.error || '')) {
-    r = await runCli({ cli: tool.cli, bin: tool.cliPath, prompt: `${threadBrief(p, t, tools, cwd)}\n\n---\n${text}`, model: t.model || tool.model, cwd, env });
+  const key = `${p.id}/${t.id}`;
+  let r = await runCli({ cli: tool.cli, bin: tool.cliPath, prompt, model: t.model || tool.model, conversation: t.sessionId, cwd, env, key });
+  if (!r.ok && !r.aborted && t.sessionId && !r.exhausted && /conversation|session|not found|resume/i.test(r.error || '')) {
+    r = await runCli({ cli: tool.cli, bin: tool.cliPath, prompt: `${threadBrief(p, t, tools, cwd)}\n\n---\n${text}`, model: t.model || tool.model, cwd, env, key });
   }
   recordUsage(tool.id, r.usage, { projectId: p.id, kind: `luồng:${t.id}` });
   const tokens = (t.tokens || 0) + (Number(r.usage?.total_tokens) || 0);
+  if (r.aborted) {
+    appendThreadChat(p.id, t.id, { role: 'system', text: '⚡ Đã ngắt lượt đang chạy để chuyển sang lệnh mới.' });
+    return updateThread(p.id, t.id, { status: 'idle', tokens });
+  }
   if (!r.ok) {
     if (r.exhausted) setToolStatus(tool.id, 'exhausted', String(r.error).slice(0, 200));
     appendThreadChat(p.id, t.id, { role: 'assistant', error: true, tool: tool.label, text: r.exhausted ? `${tool.label} đã hết token. Đổi công cụ cho luồng này (nút "Đổi công cụ") rồi gửi lại.` : `Lỗi: ${String(r.error).slice(0, 1500)}` });
