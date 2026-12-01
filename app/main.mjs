@@ -26,6 +26,7 @@ import * as router from '../core/router.js';
 import * as autopilot from '../core/autopilot.js';
 import * as library from '../core/library.js';
 import * as importer from '../core/importer.js';
+import * as apiKeysMod from '../core/apikeys.js';
 import { safeStorage, webContents } from 'electron';
 import os from 'node:os';
 
@@ -240,6 +241,12 @@ function fullState() {
     autoSave,
     integrations: integ.integrationStatus(store.listApps()),
     mcpSnippet: integ.mcpSnippet(mcpLaunch()),
+    apiKeys: apiKeysMod.listApiKeys(),
+    apiKeyMeta: {
+      states: apiKeysMod.API_KEY_STATES,
+      suggestions: apiKeysMod.SUGGESTED_SERVICES,
+      secretsOk: secrets.secretsAvailable(),
+    },
     appPath: app.getAppPath(),
     runningFromDmg: app.getAppPath().startsWith('/Volumes/'),
     isDev: !app.isPackaged,
@@ -264,7 +271,12 @@ async function pasteToApp(appId, text, { newChat = true } = {}) {
   return automation.pasteIntoApp(appId, { newChat, expect: text });
 }
 
-const jobDeps = () => ({ findCli: automation.findCli, getSecret: secrets.getSecret, paste: pasteToApp, fetchImpl: globalThis.fetch });
+const jobDeps = () => ({
+  findCli: automation.findCli,
+  getSecret: (name) => (name?.startsWith('api:') ? apiKeysMod.getActiveApiKey(name.slice(4)) : secrets.getSecret(name)),
+  paste: pasteToApp,
+  fetchImpl: globalThis.fetch,
+});
 
 async function ensureBridge(toolId) {
   const kind = { agy: 'antigravity', 'claude-code': 'claude-code', codex: 'codex' }[toolId];
@@ -793,6 +805,40 @@ const handlers = {
     secrets.setSecret(`api:${provider}`, key);
     jobs.logAction(`${key ? 'Lưu' : 'Xoá'} API key ${provider} (mã hoá trong Keychain)`);
     return { has: secrets.hasSecret(`api:${provider}`), masked: key ? secrets.maskSecret(key) : null };
+  },
+  // ---------- kho API key đa dịch vụ, đa key ----------
+  listApiKeys: () => apiKeysMod.listApiKeys(),
+  saveApiKey: (payload) => {
+    const r = apiKeysMod.saveApiKey(payload);
+    jobs.logAction(`Lưu API key "${r.label}" cho ${r.serviceLabel} (mã hoá Keychain)`);
+    changed();
+    return r;
+  },
+  setApiKeyState: ({ id, state }) => {
+    const r = apiKeysMod.setApiKeyState(id, state);
+    changed();
+    return r;
+  },
+  setDefaultApiKey: (id) => {
+    const r = apiKeysMod.setDefaultApiKey(id);
+    changed();
+    return r;
+  },
+  removeApiKey: (id) => {
+    const ok = apiKeysMod.removeApiKey(id);
+    changed();
+    return ok;
+  },
+  copyApiKey: (id) => {
+    const val = apiKeysMod.revealApiKey(id);
+    if (!val) throw new Error('Không đọc được API key từ Keychain');
+    clipboard.writeText(val);
+    return true;
+  },
+  revealApiKey: (id) => {
+    const val = apiKeysMod.revealApiKey(id);
+    if (!val) throw new Error('Không đọc được API key từ Keychain');
+    return val;
   },
   // ---------- quyền & dừng ----------
   permissions: () => permissionStatus(),

@@ -214,7 +214,182 @@ async function historyTab(body, p) {
     detail);
 }
 
-// ---------- 🧰 Kho công cụ ----------
+// ---------- 🧰 Kho AI, Kho API Key & Công cụ chạy nền ----------
+let advToolsOpen = false;
+let apiKeySearch = '';
+
+function apiKeyDialog(existing = null, presetService = '') {
+  const suggestions = S.apiKeyMeta?.suggestions || [];
+  const existingServices = [...new Map((S.apiKeys || []).map((k) => [k.service, { id: k.service, label: k.serviceLabel }])).values()];
+  const allOptions = [...suggestions];
+  for (const es of existingServices) {
+    if (!allOptions.some((x) => x.id === es.id || x.label.toLowerCase() === es.label.toLowerCase())) {
+      allOptions.push({ id: es.id, label: es.label });
+    }
+  }
+  const listId = 'api-service-suggestions';
+  const dl = h('datalist', { id: listId }, allOptions.map((s) => h('option', { value: s.label })));
+  const serviceInp = h('input', {
+    type: 'text',
+    list: listId,
+    value: existing?.serviceLabel || presetService || '',
+    placeholder: 'VD: OpenAI (ChatGPT), Google Gemini, ElevenLabs, Kling AI, HeyGen…',
+  });
+  const labelInp = h('input', {
+    type: 'text',
+    value: existing?.label || '',
+    placeholder: 'VD: Key cá nhân, Key công ty #1, Dự phòng 2…',
+  });
+  const valInp = h('input', {
+    type: 'password',
+    value: '',
+    placeholder: existing ? 'Để trống nếu giữ nguyên key đã mã hoá cũ' : 'Dán giá trị API key (sk-..., AIza..., ...)',
+  });
+  valInp.setAttribute('autocomplete', 'off');
+  const toggleEye = h('button', {
+    type: 'button',
+    class: 'small',
+    title: 'Hiện / ẩn key',
+    onclick: () => { valInp.type = valInp.type === 'password' ? 'text' : 'password'; },
+  }, '👁');
+  const stateSel = h('select', {},
+    h('option', { value: 'ready', selected: (existing?.state || 'ready') === 'ready' }, '🟢 Sẵn sàng'),
+    h('option', { value: 'near', selected: existing?.state === 'near' }, '🟠 Gần hết'),
+    h('option', { value: 'exhausted', selected: existing?.state === 'exhausted' }, '🔴 Hết hạn mức'));
+  const baseUrlInp = h('input', {
+    type: 'text',
+    value: existing?.baseUrl || '',
+    placeholder: 'Tuỳ chọn — VD: https://openrouter.ai/api/v1 hoặc proxy riêng',
+  });
+  const noteInp = h('input', {
+    type: 'text',
+    value: existing?.note || '',
+    placeholder: 'Tuỳ chọn — VD: Gói $20/tháng, dùng cho tạo video…',
+  });
+  const defChk = h('input', { type: 'checkbox', checked: existing ? !!existing.isDefault : false });
+
+  openModal(existing ? `Sửa API key: ${existing.label}` : '🔑 Thêm API key mới', [
+    dl,
+    h('label', {}, 'Ứng dụng / Dịch vụ ', h('span', { class: 'hint', text: '(chọn gợi ý hoặc gõ bất kỳ app nào — không giới hạn)' })), serviceInp,
+    h('label', {}, 'Tên gợi nhớ cho key ', h('span', { class: 'hint', text: '(giúp phân biệt khi 1 app có nhiều key)' })), labelInp,
+    h('label', {}, 'Giá trị API key ', h('span', { class: 'hint', text: '(mã hoá trong macOS Keychain)' })),
+    h('div', { class: 'inline' }, valInp, toggleEye),
+    h('label', {}, 'Trạng thái hạn mức'), stateSel,
+    h('label', {}, 'Base URL ', h('span', { class: 'hint', text: '(tuỳ chọn)' })), baseUrlInp,
+    h('label', {}, 'Ghi chú ', h('span', { class: 'hint', text: '(tuỳ chọn)' })), noteInp,
+    h('label', { class: 'inline check', style: 'margin-top:8px' }, defChk, ' Đặt làm key chính (★) cho dịch vụ này'),
+  ], [
+    existing ? h('button', { class: 'danger', onclick: async () => {
+      if (!confirm(`Xoá API key "${existing.label}" (${existing.serviceLabel}) khỏi Keychain?`)) return;
+      await safe(() => R.removeApiKey(existing.id), 'Đã xoá API key');
+      closeModal();
+      refresh(true);
+    } }, 'Xoá') : null,
+    h('button', { onclick: closeModal }, 'Huỷ'),
+    h('button', { class: 'primary', onclick: async () => {
+      const ok = await safe(() => R.saveApiKey({
+        id: existing?.id || null,
+        service: serviceInp.value,
+        label: labelInp.value,
+        value: valInp.value,
+        state: stateSel.value,
+        isDefault: defChk.checked,
+        baseUrl: baseUrlInp.value,
+        note: noteInp.value,
+      }), existing ? 'Đã cập nhật API key' : 'Đã lưu API key (mã hoá Keychain)');
+      if (ok) {
+        closeModal();
+        refresh(true);
+      }
+    } }, 'Lưu'),
+  ]);
+}
+
+function apiVaultSection(el) {
+  const all = S.apiKeys || [];
+  const meta = S.apiKeyMeta || {};
+  const q = apiKeySearch.trim().toLowerCase();
+  const filtered = q
+    ? all.filter((k) => [k.serviceLabel, k.service, k.label, k.note, k.baseUrl].join(' ').toLowerCase().includes(q))
+    : all;
+  const groups = new Map();
+  for (const k of filtered) {
+    if (!groups.has(k.service)) groups.set(k.service, { label: k.serviceLabel || k.service, keys: [] });
+    groups.get(k.service).keys.push(k);
+  }
+  const totalServices = new Set(all.map((k) => k.service)).size;
+
+  const searchInp = all.length > 3 ? h('input', {
+    type: 'search',
+    class: 'api-search',
+    value: apiKeySearch,
+    placeholder: 'Tìm theo tên app hoặc tên key…',
+    oninput: (e) => {
+      apiKeySearch = e.target.value;
+      toolsPage(el);
+    },
+  }) : null;
+
+  const body = !all.length
+    ? h('p', { class: 'muted small-text', text: 'Chưa lưu API key nào. Bấm "+ Thêm API key" để lưu key của bất kỳ app nào (OpenAI, Gemini, Anthropic, ElevenLabs, Kling, OpenRouter…). Một app có thể lưu nhiều key, chuyển key chính chỉ bằng 1 bấm.' })
+    : !groups.size
+      ? h('p', { class: 'muted small-text', text: 'Không tìm thấy API key nào khớp từ khoá.' })
+      : h('div', { class: 'ai-grid' }, [...groups].map(([, g]) => h('section', { class: 'panel ai-group' },
+        h('div', { class: 'ms-head' },
+          h('h3', { text: g.label }),
+          h('span', { class: 'badge', text: `${g.keys.length} key` }),
+          h('button', { class: 'small', title: `Thêm key mới cho ${g.label}`, onclick: () => apiKeyDialog(null, g.label) }, '+ Key')),
+        h('div', { class: 'ai-acc-list' }, g.keys.map((k) => {
+          const stSel = h('select', {
+            class: `small-select tok-${k.state || 'ready'}`,
+            title: 'Trạng thái hạn mức của key này',
+            onchange: async (e) => {
+              await safe(() => R.setApiKeyState({ id: k.id, state: e.target.value }));
+              refresh(true);
+            },
+          },
+          h('option', { value: 'ready', selected: (k.state || 'ready') === 'ready' }, '🟢 Sẵn sàng'),
+          h('option', { value: 'near', selected: k.state === 'near' }, '🟠 Gần hết'),
+          h('option', { value: 'exhausted', selected: k.state === 'exhausted' }, '🔴 Hết'));
+
+          return h('div', { class: 'ai-acc-row' },
+            h('div', { class: 'ai-acc-top' },
+              h('button', {
+                class: 'star-btn' + (k.isDefault ? ' active' : ''),
+                title: k.isDefault ? 'Key chính (mặc định) cho dịch vụ này' : 'Bấm để đặt làm key chính cho dịch vụ này',
+                onclick: async () => {
+                  if (k.isDefault) return;
+                  await safe(() => R.setDefaultApiKey(k.id), `Đã đặt "${k.label}" làm key chính cho ${g.label}`);
+                  refresh(true);
+                },
+              }, k.isDefault ? '★' : '☆'),
+              h('div', { class: 'col-name', title: [k.note, k.baseUrl].filter(Boolean).join('\n') },
+                h('div', { class: 'acct-email', text: k.label }),
+                h('div', { class: 'col-email mono', text: k.masked || '••••' })),
+              h('div', { class: 'row', style: 'flex-wrap:nowrap' },
+                stSel,
+                h('button', {
+                  class: 'small',
+                  title: 'Sao chép API key vào clipboard',
+                  onclick: () => safe(() => R.copyApiKey(k.id), `Đã sao chép key "${k.label}"`),
+                }, '📋'),
+                h('button', { class: 'small', title: 'Sửa / xoá API key', onclick: () => apiKeyDialog(k) }, '✎'))),
+            (k.note || k.baseUrl) ? h('div', { class: 'muted small-text', style: 'padding-left:24px', text: [k.note, k.baseUrl].filter(Boolean).join(' · ') }) : null);
+        })))));
+
+  return h('section', { class: 'panel', style: 'margin-top:14px' },
+    h('div', { class: 'ms-head' },
+      h('h3', { text: '🔑 Kho API Key' }),
+      all.length ? h('span', { class: 'badge', text: `${all.length} key · ${totalServices} app` }) : null,
+      h('div', { class: 'row' },
+        searchInp,
+        h('button', { class: 'primary small', onclick: () => apiKeyDialog() }, '+ Thêm API key'))),
+    h('p', { class: 'muted small-text', text: meta.secretsOk !== false
+      ? 'Lưu không giới hạn app và nhiều key trên mỗi app. Key được mã hoá bằng macOS Keychain — không bao giờ vào bản sao lưu hay gửi cho AI.'
+      : '⚠️ Keychain chưa sẵn sàng, chưa lưu được API key.' }),
+    body);
+}
+
 async function toolsPage(el) {
   const T = await loadTools(true);
   if (view.name !== 'ai') return;
@@ -227,16 +402,6 @@ async function toolsPage(el) {
     [order[i], order[j]] = [order[j], order[i]];
     safe(() => R.setToolOrder(order)).then(() => toolsPage(el));
   };
-  const keys = Object.entries(meta.providers).map(([id, pr]) => {
-    const has = list.some((t) => t.api === id && t.hasKey);
-    const inp = h('input', { type: 'text', placeholder: has ? 'Đã có key (mã hoá trong Keychain). Nhập key mới để thay' : `Dán API key (${pr.keyHint})` });
-    inp.setAttribute('autocomplete', 'off');
-    return h('div', { class: 'bridge-row' },
-      h('div', {}, h('b', { text: pr.label }), h('div', { class: 'muted small-text' }, has ? '✓ Đã có API key' : 'Chưa có API key', ' · ', h('a', { href: pr.keyUrl, target: '_blank', text: 'Lấy key' }))),
-      h('div', { class: 'inline key-row' }, inp,
-        h('button', { class: 'small primary', onclick: () => inp.value.trim() && safe(() => R.setApiKey({ provider: id, key: inp.value.trim() }), 'Đã lưu API key (mã hoá)').then(() => toolsPage(el)) }, 'Lưu'),
-        has ? h('button', { class: 'small', onclick: () => confirm('Xoá API key này?') && safe(() => R.setApiKey({ provider: id, key: '' }), 'Đã xoá').then(() => toolsPage(el)) }, 'Xoá') : null));
-  });
   const cards = list.map((t, i) => {
     const modeBox = (m, ok, hint) => h('label', { class: 'inline check small-text mode', title: hint },
       h('input', { type: 'checkbox', checked: t.enabled[m] !== false && (m !== 'api' || t.enabled.api), onchange: (e) => safe(() => R.setToolEnabled({ id: t.id, mode: m, on: e.target.checked })).then(() => toolsPage(el)) }),
@@ -265,6 +430,14 @@ async function toolsPage(el) {
         t.usage5h?.tokens ? h('span', { class: 'muted', text: ` · 5 giờ qua: ${t.usage5h.tokens.toLocaleString('vi-VN')} token / ${t.usage5h.turns} lượt` }) : null,
         t.status.note ? h('span', { class: 'muted', text: ` · ${t.status.note}` }) : null));
   });
+
+  const advDetails = h('details', { style: 'margin-top:14px' },
+    h('summary', { class: 'small-text' }, h('b', { text: '⚙️ Nâng cao: Công cụ chạy nền tự động (CLI) — không bắt buộc' })),
+    h('p', { class: 'muted small-text', text: 'Chỉ dùng khi bạn muốn NuaXospt tự chạy lệnh ngầm trong tab "⚡ Chạy song song". Nếu bạn tự mở app AI (Antigravity, Claude, ChatGPT, Gemini…) để làm việc hàng ngày thì có thể bỏ qua mục này.' }),
+    cards);
+  advDetails.open = advToolsOpen;
+  advDetails.addEventListener('toggle', () => { advToolsOpen = advDetails.open; });
+
   fill(el, h('div', { class: 'project-page' },
     h('div', { class: 'pp-head' },
       h('h2', { text: '🤖 Kho AI' }),
@@ -273,13 +446,8 @@ async function toolsPage(el) {
         h('button', { class: 'small', onclick: () => appDialog(null, { defaultBridge: 'mcp' }) }, '+ Thêm app AI'),
         h('button', { class: 'small', onclick: () => mcpSnippetDialog() }, '📋 Cấu hình MCP chuẩn'))),
     aiView(),
-    h('details', { style: 'margin-top:14px' },
-      h('summary', { class: 'small-text' }, h('b', { text: '⚙️ Cấu hình nâng cao: Công cụ chạy song song (CLI) & API key tuỳ chọn' })),
-      h('p', { class: 'muted small-text', text: 'Dùng khi bạn muốn thả nhiều việc chạy nền tự động trong tab "⚡ Chạy song song". Model được chọn trực tiếp trên từng app AI khi bạn làm việc.' }),
-      h('section', { class: 'panel' }, h('h3', { text: '🔑 API key (tuỳ chọn)' }),
-        h('p', { class: 'muted small-text', text: meta.secretsOk ? 'Key được mã hoá bằng Keychain của macOS, không bao giờ nằm trong file dự án, nhật ký, bản sao lưu hay gửi cho AI.' : '⚠️ Keychain chưa sẵn sàng, chưa lưu được API key.' }),
-        keys),
-      cards)));
+    apiVaultSection(el),
+    advDetails));
 }
 
 function toolDialog(t, el) {

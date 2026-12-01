@@ -343,3 +343,7 @@ pre.diff .hunk { color: #2563eb; }
 .tok-ready { border-color: var(--ok); }
 .tok-near { border-color: var(--warn); background: var(--warn-soft); }
 .tok-exhausted { border-color: #b91c1c; background: rgba(185, 28, 28, 0.08); color: #b91c1c; }
+.star-btn { background: none; border: none; padding: 0 2px; font-size: 16px; cursor: pointer; color: var(--muted); line-height: 1; flex: 0 0 auto; }
+.star-btn.active { color: #d97706; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.api-search { width: 200px !important; padding: 4px 8px !important; font-size: 12.5px; }

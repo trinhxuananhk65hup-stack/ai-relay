@@ -19,6 +19,7 @@ const names = [
   'listLibrary', 'saveLibraryItem', 'deleteLibraryItem', 'importLibraryFile', 'extractLibraryFromProject', 'setProjectLibrary', 'applyLibraryToProjects', 'openLibraryFile',
   'linkedFiles', 'copyLinkedFile', 'openLinkedPath',
   'importChatPrompt', 'sendImportPromptToApp', 'importFromMarkdown', 'discoverLocalSessions', 'importLocalSession', 'importFromFolder', 'cloneProject', 'setAccountTokenState',
+  'listApiKeys', 'saveApiKey', 'setApiKeyState', 'setDefaultApiKey', 'removeApiKey', 'copyApiKey', 'revealApiKey',
 ];
 
 const api = {};
