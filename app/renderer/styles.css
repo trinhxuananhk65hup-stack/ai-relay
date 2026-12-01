@@ -180,5 +180,6 @@ label.inline { justify-content: flex-start; font-weight: 400; }
 .links.apps-list { max-height: 300px; }
 .bridge-row .badge { margin-left: 6px; }
 
-img.logo { display: block; object-fit: cover; background: none; }
+/* icon.png có lề trong suốt chuẩn macOS (phần hình chiếm 824/1024), phóng lại để logo trên thanh tiêu đề đủ to */
+img.logo { display: block; object-fit: cover; background: none; transform: scale(1.24); }
 h1 .badge { vertical-align: middle; margin-left: 6px; font-weight: 600; }
