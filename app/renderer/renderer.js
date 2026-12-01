@@ -293,13 +293,12 @@ function aiView() {
   return h('div', { class: 'ai-grid' }, cards);
 }
 
-// ---------- Trang một dự án (6 tab gọn gàng cho mô hình Trung tâm chỉ huy) ----------
+// ---------- Trang một dự án (5 tab gọn gàng cho mô hình Trung tâm chỉ huy) ----------
 const TABS = [
   ['overview', '📋 Tổng quan'],
   ['tasks', '✓ Công việc'],
   ['files', '📁 Thư mục & tài nguyên'],
   ['links', '🔗 Nối & Rule'],
-  ['threads', '⚡ Chạy song song'],
   ['history', '🕘 Lịch sử & Nhật ký'],
 ];
 let folderCache = { id: null, at: 0, data: null };
@@ -340,14 +339,12 @@ function projectPage(el, p) {
         h('button', { class: 'small', title: 'Nhờ AI đang dùng viết bàn giao', onclick: () => handoffNow(p) }, 'Bàn giao ngay'),
         moveSel)),
     h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('button', { class: 'small' + (k === tab ? ' active' : ''), onclick: () => go({ ...view, tab: k }) }, label,
-      k === 'links' && ((p.links?.length || 0) + (p.rules?.length || 0) + (p.skills?.length || 0)) ? h('span', { class: 'tab-count', text: String((p.links?.length || 0) + (p.rules?.length || 0) + (p.skills?.length || 0)) }) : null,
-      k === 'threads' && (p.threadsRunning || p.openJobs) ? h('span', { class: 'tab-count', text: String((p.threadsRunning || 0) + (p.openJobs || 0)) }) : null))),
+      k === 'links' && ((p.links?.length || 0) + (p.rules?.length || 0) + (p.skills?.length || 0)) ? h('span', { class: 'tab-count', text: String((p.links?.length || 0) + (p.rules?.length || 0) + (p.skills?.length || 0)) }) : null))),
     body));
   if (tab === 'overview') overviewTab(body, p);
   else if (tab === 'tasks') tasksTab(body, p);
   else if (tab === 'files') filesAndAssetsTab(body, p);
   else if (tab === 'links') linksAndRulesTab(body, p);
-  else if (tab === 'threads') parallelHubTab(body, p);
   else historyAndDocsTab(body, p);
 }
 

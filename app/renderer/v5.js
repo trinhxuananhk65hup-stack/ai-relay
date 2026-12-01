@@ -390,54 +390,8 @@ function apiVaultSection(el) {
     body);
 }
 
-async function toolsPage(el) {
-  const T = await loadTools(true);
+function toolsPage(el) {
   if (view.name !== 'ai') return;
-  const { list, meta } = T;
-  const order = list.map((t) => t.id);
-  const move = (id, d) => {
-    const i = order.indexOf(id);
-    const j = i + d;
-    if (j < 0 || j >= order.length) return;
-    [order[i], order[j]] = [order[j], order[i]];
-    safe(() => R.setToolOrder(order)).then(() => toolsPage(el));
-  };
-  const cards = list.map((t, i) => {
-    const modeBox = (m, ok, hint) => h('label', { class: 'inline check small-text mode', title: hint },
-      h('input', { type: 'checkbox', checked: t.enabled[m] !== false && (m !== 'api' || t.enabled.api), onchange: (e) => safe(() => R.setToolEnabled({ id: t.id, mode: m, on: e.target.checked })).then(() => toolsPage(el)) }),
-      ` ${MODE_LABEL[m]} `, h('span', { class: ok ? 'ok-text' : 'muted', text: ok ? '✓' : `(${hint})` }));
-    const modes = [];
-    if (t.cli) modes.push(modeBox('cli', t.modes.cli, t.cliPath ? t.cliPath : `chưa cài lệnh "${t.cli}"`));
-    if (t.api) modes.push(modeBox('api', t.modes.api, t.hasKey ? 'có key' : 'chưa có key'));
-    if (t.app) modes.push(modeBox('paste', t.modes.paste, t.appLabel || t.app));
-    const st = h('select', { class: 'small-select', onchange: (e) => safe(() => R.setToolStatus({ id: t.id, state: e.target.value })).then(() => toolsPage(el)) },
-      Object.entries(meta.states).map(([k, v]) => h('option', { value: k, selected: t.status.state === k }, v)));
-    return h('section', { class: 'panel tool' + (t.available ? '' : ' dim') },
-      h('div', { class: 'ms-head' },
-        h('span', { class: 'muted small-text', text: `#${i + 1}` }),
-        h('h3', { text: t.label }),
-        t.mcpApp ? h('span', { class: 'badge', text: 'có cầu nối' }) : null,
-        h('span', { class: `status s-${t.status.state === 'ready' ? 'done' : t.status.state === 'near' ? 'waiting' : 'failed'}`, text: meta.states[t.status.state] }),
-        h('div', { class: 'row' },
-          h('button', { class: 'small', title: 'Ưu tiên cao hơn', onclick: () => move(t.id, -1) }, '↑'),
-          h('button', { class: 'small', title: 'Ưu tiên thấp hơn', onclick: () => move(t.id, 1) }, '↓'),
-          h('button', { class: 'small', onclick: () => toolDialog(t, el) }, '✎'))),
-      h('div', { class: 'chips' }, t.capabilities.map((c) => h('span', { class: 'badge', text: `${CAP_ICON[c]} ${meta.capabilities[c]}` }))),
-      t.note ? h('p', { class: 'muted small-text', text: t.note }) : null,
-      h('div', { class: 'row' }, modes.length ? modes : h('span', { class: 'muted small-text', text: 'Chưa có cách kết nối' })),
-      h('div', { class: 'row small-text' }, 'Token: ', st,
-        t.readyAt ? h('span', { class: 'muted', text: ` · dự kiến dùng lại lúc ${new Date(t.readyAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` }) : null,
-        t.usage5h?.tokens ? h('span', { class: 'muted', text: ` · 5 giờ qua: ${t.usage5h.tokens.toLocaleString('vi-VN')} token / ${t.usage5h.turns} lượt` }) : null,
-        t.status.note ? h('span', { class: 'muted', text: ` · ${t.status.note}` }) : null));
-  });
-
-  const advDetails = h('details', { style: 'margin-top:14px' },
-    h('summary', { class: 'small-text' }, h('b', { text: '⚙️ Nâng cao: Công cụ chạy nền tự động (CLI) — không bắt buộc' })),
-    h('p', { class: 'muted small-text', text: 'Chỉ dùng khi bạn muốn NuaXospt tự chạy lệnh ngầm trong tab "⚡ Chạy song song". Nếu bạn tự mở app AI (Antigravity, Claude, ChatGPT, Gemini…) để làm việc hàng ngày thì có thể bỏ qua mục này.' }),
-    cards);
-  advDetails.open = advToolsOpen;
-  advDetails.addEventListener('toggle', () => { advToolsOpen = advDetails.open; });
-
   fill(el, h('div', { class: 'project-page' },
     h('div', { class: 'pp-head' },
       h('h2', { text: '🤖 Kho AI' }),
@@ -446,8 +400,7 @@ async function toolsPage(el) {
         h('button', { class: 'small', onclick: () => appDialog(null, { defaultBridge: 'mcp' }) }, '+ Thêm app AI'),
         h('button', { class: 'small', onclick: () => mcpSnippetDialog() }, '📋 Cấu hình MCP chuẩn'))),
     aiView(),
-    apiVaultSection(el),
-    advDetails));
+    apiVaultSection(el)));
 }
 
 function toolDialog(t, el) {
@@ -973,7 +926,7 @@ async function linksAndRulesTab(body, p) {
     h('div', { class: 'ms-head' },
       h('h3', { text: `🔗 ${r.name}` }),
       h('div', { class: 'row' },
-        h('button', { class: 'small', onclick: () => go({ name: 'project', id: r.id, tab: 'threads' }) }, 'Mở dự án'),
+        h('button', { class: 'small', onclick: () => go({ name: 'project', id: r.id, tab: 'overview' }) }, 'Mở dự án'),
         r.workdir ? h('button', { class: 'small', onclick: () => R.openLinkedPath({ id: p.id, otherId: r.id, file: r.workdir }) }, 'Mở thư mục') : null,
         h('button', { class: 'small', onclick: () => toggleLink(r.id, false) }, 'Bỏ nối'))),
     r.goal ? h('p', { class: 'muted small-text', text: r.goal }) : null,
