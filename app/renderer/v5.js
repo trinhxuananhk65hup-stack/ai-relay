@@ -710,3 +710,187 @@ async function resultsTab(body, p) {
     r.files.length ? h('section', { class: 'panel' }, h('h3', { text: 'File tài nguyên' }),
       h('ul', { class: 'plain small-text' }, r.files.map((f) => h('li', {}, h('button', { class: 'link', onclick: () => R.openPath({ id: p.id, file: f.file }) }, f.file.split('/').pop()), h('span', { class: 'muted', text: ` · ${f.from}` }))))) : null);
 }
+
+
+// ---------- 📚 Kho Rule & Skill ----------
+let libFilter = 'all';
+
+async function libraryPage(el) {
+  const items = await safe(() => R.listLibrary());
+  if (!items || view.name !== 'library') return;
+  const shown = items.filter((x) => libFilter === 'all' || x.kind === libFilter);
+  const reload = () => libraryPage(el);
+  const usedBy = (it) => {
+    const field = it.kind === 'rule' ? 'rules' : 'skills';
+    return S.projects.filter((p) => (p[field] || []).includes(it.id));
+  };
+  fill(el, h('div', { class: 'project-page' },
+    h('div', { class: 'pp-head' },
+      h('h2', { text: '📚 Kho Rule & Skill' }),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary small', onclick: () => libraryItemDialog(null, 'rule', reload) }, '+ Tạo Rule'),
+        h('button', { class: 'primary small', onclick: () => libraryItemDialog(null, 'skill', reload) }, '+ Tạo Skill'),
+        h('button', { class: 'small', onclick: async () => { const it = await safe(() => R.importLibraryFile({ kind: libFilter === 'rule' ? 'rule' : 'skill' }), 'Đã nhập vào kho'); if (it) reload(); } }, '📥 Nhập file .md'),
+        h('button', { class: 'small', onclick: () => extractLibraryDialog(null, reload) }, '💡 Đúc rút từ dự án'))),
+    h('p', { class: 'muted small-text', text: 'Kho chung lưu tại ~/NuaXospt/library/ (tự động sao lưu lên GitHub/Drive cùng dữ liệu NuaXospt). Rule được đưa thẳng vào ngữ cảnh AI để tuân thủ ngay; Skill chỉ đưa tên và đường dẫn để AI đọc khi cần (tiết kiệm token).' }),
+    h('div', { class: 'chips' }, [['all', `Tất cả (${items.length})`], ['rule', `📏 Rule (${items.filter((x) => x.kind === 'rule').length})`], ['skill', `🧩 Skill (${items.filter((x) => x.kind === 'skill').length})`]].map(([k, t]) =>
+      h('button', { class: 'small' + (libFilter === k ? ' active' : ''), onclick: () => { libFilter = k; reload(); } }, t))),
+    shown.length ? shown.map((it) => {
+      const ps = usedBy(it);
+      return h('section', { class: 'panel' },
+        h('div', { class: 'ms-head' },
+          h('span', { class: 'badge ' + (it.kind === 'rule' ? 'warn' : 'ok'), text: it.kind === 'rule' ? '📏 Rule' : '🧩 Skill' }),
+          h('h3', { text: it.title }),
+          h('div', { class: 'row' },
+            h('button', { class: 'small primary', onclick: () => applyLibraryDialog(it, reload) }, `Áp cho dự án (${ps.length})`),
+            h('button', { class: 'small', onclick: () => libraryItemDialog(it, it.kind, reload) }, 'Sửa'),
+            h('button', { class: 'small', onclick: () => R.openLibraryFile({ kind: it.kind, id: it.id }) }, 'Mở file'),
+            h('button', { class: 'small danger', onclick: () => confirm(`Xoá "${it.title}" khỏi kho?`) && safe(() => R.deleteLibraryItem({ kind: it.kind, id: it.id }), 'Đã xoá').then(reload) }, 'Xoá'))),
+        it.description ? h('p', { class: 'small-text', text: it.description }) : null,
+        h('div', { class: 'muted small-text' },
+          it.sourceProject ? `Đúc rút từ: ${S.projects.find((p) => p.id === it.sourceProject)?.name || it.sourceProject} · ` : '',
+          ps.length ? `Đang áp cho: ${ps.map((p) => p.name).join(', ')}` : 'Chưa áp cho dự án nào',
+          it.tags?.length ? ` · thẻ: ${it.tags.join(', ')}` : ''),
+        h('details', {}, h('summary', { class: 'small-text', text: 'Xem nội dung' }), h('div', { class: 'doc', text: it.content })));
+    }) : h('div', { class: 'panel' }, h('p', { class: 'muted', text: 'Kho đang trống. Bấm "+ Tạo Rule", "+ Tạo Skill", "📥 Nhập file .md" hoặc "💡 Đúc rút từ dự án" sau khi làm xong một dự án để lưu kinh nghiệm dùng lại.' }))));
+}
+
+function libraryItemDialog(it, defaultKind, onDone) {
+  const kind = h('select', { disabled: !!it },
+    h('option', { value: 'rule', selected: (it?.kind || defaultKind) === 'rule' }, '📏 Rule (quy tắc bắt buộc)'),
+    h('option', { value: 'skill', selected: (it?.kind || defaultKind) === 'skill' }, '🧩 Skill (kỹ năng / kinh nghiệm đúc rút)'));
+  const title = h('input', { type: 'text', value: it?.title || '', placeholder: 'Ví dụ: Quy chuẩn dựng video ngắn 9:16' });
+  const desc = h('input', { type: 'text', value: it?.description || '', placeholder: 'Mô tả ngắn 1 dòng (để AI biết khi nào cần đọc Skill này)' });
+  const tags = h('input', { type: 'text', value: (it?.tags || []).join(', '), placeholder: 'video, tiktok, youtube… (không bắt buộc)' });
+  const content = h('textarea', { placeholder: 'Nội dung quy tắc, kinh nghiệm, hướng dẫn từng bước (Markdown)…' });
+  content.value = it?.content || '';
+  content.style.minHeight = '220px';
+  openModal(it ? `Sửa ${it.kind === 'rule' ? 'Rule' : 'Skill'}` : 'Thêm vào Kho Rule & Skill', [
+    h('label', {}, 'Loại'), kind,
+    h('label', {}, 'Tên'), title,
+    h('label', {}, 'Mô tả ngắn'), desc,
+    h('label', {}, 'Thẻ (tags)'), tags,
+    h('label', {}, 'Nội dung'), content,
+  ], [
+    h('button', { onclick: closeModal }, 'Huỷ'),
+    h('button', { class: 'primary', onclick: async () => {
+      const r = await safe(() => R.saveLibraryItem({ id: it?.id || null, kind: kind.value, title: title.value, description: desc.value, tags: tags.value, content: content.value, sourceProject: it?.sourceProject || '' }), 'Đã lưu vào kho');
+      if (r) { closeModal(); if (onDone) onDone(r); }
+    } }, 'Lưu'),
+  ]);
+  title.focus();
+}
+
+function applyLibraryDialog(it, onDone) {
+  const field = it.kind === 'rule' ? 'rules' : 'skills';
+  const box = h('div', { class: 'links' }, S.projects.map((p) => h('label', { class: 'inline check' },
+    h('input', { type: 'checkbox', value: p.id, checked: (p[field] || []).includes(it.id) }), ' ', p.name)));
+  openModal(`Áp "${it.title}" cho dự án`, [
+    h('p', { class: 'muted small-text', text: 'Chọn các dự án muốn áp Rule/Skill này:' }),
+    S.projects.length ? box : h('p', { class: 'muted', text: 'Chưa có dự án nào.' }),
+  ], [
+    h('button', { onclick: closeModal }, 'Huỷ'),
+    h('button', { class: 'primary', onclick: async () => {
+      const checked = new Set([...box.querySelectorAll('input:checked')].map((i) => i.value));
+      const add = S.projects.filter((p) => checked.has(p.id) && !(p[field] || []).includes(it.id)).map((p) => p.id);
+      const rem = S.projects.filter((p) => !checked.has(p.id) && (p[field] || []).includes(it.id)).map((p) => p.id);
+      if (add.length) await safe(() => R.applyLibraryToProjects({ kind: it.kind, id: it.id, projectIds: add, attach: true }));
+      if (rem.length) await safe(() => R.applyLibraryToProjects({ kind: it.kind, id: it.id, projectIds: rem, attach: false }));
+      toast('Đã cập nhật áp dụng cho dự án');
+      closeModal();
+      await refresh(true);
+      if (onDone) onDone();
+    } }, 'Lưu'),
+  ]);
+}
+
+function extractLibraryDialog(defaultProjectId, onDone) {
+  if (!S.projects.length) return toast('Chưa có dự án nào để đúc rút', true);
+  const pSel = h('select', {}, S.projects.map((p) => h('option', { value: p.id, selected: p.id === defaultProjectId }, p.name)));
+  const kind = h('select', {},
+    h('option', { value: 'skill' }, '🧩 Skill (kinh nghiệm, quy trình làm)'),
+    h('option', { value: 'rule' }, '📏 Rule (quy tắc cố định)'));
+  const title = h('input', { type: 'text', placeholder: 'Để trống = tự đặt "Kinh nghiệm từ <tên dự án>"' });
+  const desc = h('input', { type: 'text', placeholder: 'Mô tả ngắn (không bắt buộc)' });
+  openModal('💡 Đúc rút kinh nghiệm từ dự án vào Kho', [
+    h('p', { class: 'muted small-text', text: 'NuaXospt gom các quyết định, cách đã thử thất bại và ghi chú từ dự án thành một Rule/Skill mới trong kho, rồi mở cho bạn chỉnh sửa lại.' }),
+    h('label', {}, 'Chọn dự án nguồn'), pSel,
+    h('label', {}, 'Lưu dưới dạng'), kind,
+    h('label', {}, 'Tên Rule / Skill'), title,
+    h('label', {}, 'Mô tả ngắn'), desc,
+  ], [
+    h('button', { onclick: closeModal }, 'Huỷ'),
+    h('button', { class: 'primary', onclick: async () => {
+      const it = await safe(() => R.extractLibraryFromProject({ projectId: pSel.value, kind: kind.value, title: title.value, description: desc.value }), 'Đã đúc rút vào kho');
+      if (it) {
+        closeModal();
+        libraryItemDialog(it, it.kind, onDone);
+      }
+    } }, 'Đúc rút & chỉnh sửa'),
+  ]);
+}
+
+// ---------- 🔗 Tab "Nối & Rule" trong từng dự án ----------
+async function linksAndRulesTab(body, p) {
+  const [lib, linkedRep] = await Promise.all([safe(() => R.listLibrary()), safe(() => R.linkedFiles(p.id))]);
+  if (!lib || !linkedRep || !$('#view').contains(body)) return;
+  const others = S.projects.filter((x) => x.id !== p.id);
+  const curLinks = new Set(p.links || []);
+  const toggleLink = async (otherId, on) => {
+    const next = new Set(curLinks);
+    if (on) next.add(otherId);
+    else next.delete(otherId);
+    await safe(() => R.setLinks({ id: p.id, ids: [...next] }), on ? 'Đã nối dự án' : 'Đã bỏ nối dự án');
+    refresh(true);
+  };
+  const rules = lib.filter((x) => x.kind === 'rule');
+  const skills = lib.filter((x) => x.kind === 'skill');
+  const toggleLib = async (kind, id, on) => {
+    const field = kind === 'rule' ? 'rules' : 'skills';
+    const next = new Set(p[field] || []);
+    if (on) next.add(id);
+    else next.delete(id);
+    await safe(() => R.setProjectLibrary({ id: p.id, [field]: [...next] }), on ? `Đã áp ${kind}` : `Đã gỡ ${kind}`);
+    refresh(true);
+  };
+
+  const linksSection = h('section', { class: 'panel' },
+    h('div', { class: 'ms-head' }, h('h3', { text: '🔗 Nối với dự án khác (đọc nội dung & dùng file chéo)' })),
+    h('p', { class: 'muted small-text', text: 'Chọn các dự án muốn nối. Các luồng AI của dự án này sẽ tự đọc được tóm tắt, thư mục và file của dự án đã nối (và chép file sang dùng được ngay).' }),
+    others.length ? h('div', { class: 'chips' }, others.map((x) => h('label', { class: 'inline check small-text badge' },
+      h('input', { type: 'checkbox', checked: curLinks.has(x.id), onchange: (e) => toggleLink(x.id, e.target.checked) }), ` ${x.name}`)))
+      : h('p', { class: 'muted small-text', text: 'Cần có ít nhất 2 dự án để nối với nhau.' }));
+
+  const linkedCards = linkedRep.map((r) => h('section', { class: 'panel' },
+    h('div', { class: 'ms-head' },
+      h('h3', { text: `🔗 ${r.name}` }),
+      h('div', { class: 'row' },
+        h('button', { class: 'small', onclick: () => go({ name: 'project', id: r.id, tab: 'threads' }) }, 'Mở dự án'),
+        r.workdir ? h('button', { class: 'small', onclick: () => R.openLinkedPath({ id: p.id, otherId: r.id, file: r.workdir }) }, 'Mở thư mục') : null,
+        h('button', { class: 'small', onclick: () => toggleLink(r.id, false) }, 'Bỏ nối'))),
+    r.goal ? h('p', { class: 'muted small-text', text: r.goal }) : null,
+    r.workdir ? h('div', { class: 'muted small-text path', text: r.workdir }) : null,
+    r.files.length ? h('ul', { class: 'plain small-text' }, r.files.slice(0, 20).map((f) => h('li', { class: 'bridge-row' },
+      h('div', {}, h('span', { class: 'badge', text: f.source }), ' ', h('button', { class: 'link', onclick: () => R.openLinkedPath({ id: p.id, otherId: r.id, file: f.path }) }, f.rel), h('span', { class: 'muted', text: ` · ${fmtBytes(f.size)}` })),
+      h('button', { class: 'small', title: 'Chép file này vào thư mục tài nguyên của dự án hiện tại', onclick: () => safe(() => R.copyLinkedFile({ id: p.id, otherId: r.id, file: f.path }), `Đã chép "${f.rel}" sang dự án này`).then(() => refresh(true)) }, '📋 Chép sang dự án này'))))
+      : h('p', { class: 'muted small-text', text: 'Dự án này chưa có file nào.' })));
+
+  const libSection = h('section', { class: 'panel' },
+    h('div', { class: 'ms-head' },
+      h('h3', { text: '📚 Rule & Skill áp dụng cho dự án này' }),
+      h('div', { class: 'row' },
+        h('button', { class: 'small primary', onclick: () => extractLibraryDialog(p.id, () => refresh(true)) }, '💡 Đúc rút từ dự án này → Kho'),
+        h('button', { class: 'small', onclick: () => go({ name: 'library' }) }, 'Mở Kho Rule & Skill'))),
+    h('p', { class: 'muted small-text', text: 'Tick để áp nhanh từ kho chung. Rule được AI tuân thủ ngay; Skill chỉ đưa tên + mô tả ngắn để AI tự đọc khi cần (tiết kiệm token).' }),
+    h('div', { class: 'two-col' },
+      h('div', {}, h('b', { class: 'small-text', text: '📏 Rules' }),
+        rules.length ? h('ul', { class: 'plain small-text' }, rules.map((r) => h('li', {}, h('label', { class: 'inline check', title: r.description || '' },
+          h('input', { type: 'checkbox', checked: (p.rules || []).includes(r.id), onchange: (e) => toggleLib('rule', r.id, e.target.checked) }), ` ${r.title}`))))
+          : h('p', { class: 'muted small-text', text: 'Chưa có Rule nào trong kho.' })),
+      h('div', {}, h('b', { class: 'small-text', text: '🧩 Skills' }),
+        skills.length ? h('ul', { class: 'plain small-text' }, skills.map((s) => h('li', {}, h('label', { class: 'inline check', title: s.description || '' },
+          h('input', { type: 'checkbox', checked: (p.skills || []).includes(s.id), onchange: (e) => toggleLib('skill', s.id, e.target.checked) }), ` ${s.title}`, s.description ? h('span', { class: 'muted', text: ` — ${s.description}` }) : null))))
+          : h('p', { class: 'muted small-text', text: 'Chưa có Skill nào trong kho.' }))));
+
+  fill(body, linksSection, ...linkedCards, libSection);
+}

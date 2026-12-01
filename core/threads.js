@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { projectDir } from './paths.js';
-import { requireProject, getProject, appendLog, setActivity, slugify, PROJECT_CATEGORIES } from './store.js';
+import { requireProject, getProject, appendLog, setActivity, slugify, PROJECT_CATEGORIES, linkedProjects } from './store.js';
+import { libraryContextForProject } from './library.js';
 import { listTools, getTool, setToolStatus, CAPABILITIES } from './tools.js';
 import { runCli } from './runner.js';
 import { nextTask, tasksSummary } from './tasks.js';
@@ -234,12 +235,16 @@ export function threadBrief(p, t, tools, cwd) {
   const nt = nextTask(p.id);
   const others = listThreads(p.id).filter((x) => x.id !== t.id && x.status === 'running').map((x) => x.title);
   const caps = tools.filter((x) => x.available && x.id !== t.toolId).slice(0, 6).map((x) => `${x.id}(${x.capabilities.filter((c) => c !== 'orchestrate').join('/')})`).join(', ');
+  const links = linkedProjects(p.id);
+  const lib = libraryContextForProject(p.id, { compact: true });
   return [
     `[NuaXospt] Dự án "${p.name}" (id ${p.id}) · ${PROJECT_CATEGORIES[p.category]}${p.goal ? ` · mục tiêu: ${p.goal}` : ''}.`,
     `Bạn là luồng "${t.title}". Thư mục làm việc: ${cwd}${t.isolate ? ' (nhánh git riêng, sẽ được gộp sau)' : ''}. Tài nguyên/kết quả file: ${assetsDir(p.id)}.`,
     nt ? `Việc tiếp theo của dự án: #${nt.n} ${nt.text}.` : '',
     others.length ? `Luồng khác đang chạy song song: ${others.join(', ')} — tránh sửa cùng file.` : '',
-    `Cần đọc thêm: dùng công cụ MCP nuaxospt (get_project_context, get_tasks) hoặc đọc file trong thư mục — chỉ đọc khi cần.`,
+    links.length ? `Dự án đã nối (đọc nội dung & dùng file chéo qua list_linked_files / read_linked_file / copy_linked_file): ${links.map((l) => `"${l.name}" (id ${l.id}${l.workdir ? `, thư mục ${l.workdir}` : ''})`).join('; ')}.` : '',
+    lib,
+    `Cần đọc thêm: dùng công cụ MCP nuaxospt (get_project_context, get_tasks, get_library_item) hoặc đọc file trong thư mục — chỉ đọc khi cần.`,
     `Cần công cụ khác (ảnh/video/giọng…): ${caps || 'xem list_tools'} — gọi delegate, hoặc viết khối \`\`\`nuaxospt {"delegate": {"capability": "image", "prompt": "…"}}\`\`\`.`,
     'Không xoá file, không gửi ra ngoài, không thanh toán khi chưa hỏi. Trả lời ngắn gọn, tiếng Việt; cuối câu trả lời ghi rõ KẾT QUẢ (file, đường dẫn).',
   ].filter(Boolean).join('\n');

@@ -12,6 +12,7 @@ import * as jobs from '../core/jobs.js';
 import * as toolsMod from '../core/tools.js';
 import * as backup from '../core/backup.js';
 import * as templates from '../core/templates.js';
+import * as library from '../core/library.js';
 import { findCli } from '../core/automation.js';
 
 toolsMod.setCliFinder(findCli);
@@ -323,6 +324,97 @@ export function createServer() {
       const hits = (kw ? log.filter((l) => store.slugify(l).includes(kw)) : log).slice(-limit);
       const hist = (await backup.history({ projectId: p.id, limit: 15 })).map((h) => `- ${h.at} ${h.short} ${h.message}`);
       return ok([`## Nhật ký${kw ? ` (lọc "${keyword}")` : ''}`, hits.join('\n') || '(không có)', '', '## Mốc sao lưu', hist.join('\n') || '(chưa sao lưu)'].join('\n'));
+    }),
+  );
+
+  // ---------- Kho Rule & Skill + Dùng file dự án đã nối ----------
+  server.registerTool(
+    'list_library',
+    {
+      description: 'Liệt kê các Rule (quy tắc) và Skill (kỹ năng / kinh nghiệm đúc rút) trong kho lưu trữ chung của NuaXospt.',
+      inputSchema: { kind: z.enum(['rule', 'skill']).optional().describe('Lọc chỉ rule hoặc skill; bỏ trống để xem cả hai') },
+    },
+    wrap(async ({ kind }) => {
+      const items = library.listLibrary(kind || null);
+      if (!items.length) return ok('Kho Rule & Skill đang trống. Dùng save_library_item để lưu kinh nghiệm/quy tắc mới.');
+      return ok(items.map((x) => `- [${x.kind}] ${x.title} (id: ${x.id})${x.description ? `: ${x.description}` : ''} — ${x.file}`).join('\n'));
+    }),
+  );
+
+  server.registerTool(
+    'get_library_item',
+    {
+      description: 'Đọc đầy đủ nội dung một Rule hoặc Skill trong kho NuaXospt.',
+      inputSchema: { kind: z.enum(['rule', 'skill']), id: z.string() },
+    },
+    wrap(async ({ kind, id }) => {
+      const it = library.getLibraryItem(kind, id);
+      return ok(`# [${it.kind}] ${it.title}\n${it.description ? `_${it.description}_\n` : ''}\n${it.content}`);
+    }),
+  );
+
+  server.registerTool(
+    'save_library_item',
+    {
+      description: 'Lưu một Rule (quy tắc) hoặc Skill (kinh nghiệm đúc rút từ dự án) vào kho chung của NuaXospt để tái sử dụng cho nhiều dự án khác. Có thể áp luôn cho một dự án.',
+      inputSchema: {
+        kind: z.enum(['rule', 'skill']),
+        title: z.string(),
+        content: z.string(),
+        description: z.string().optional(),
+        tags: z.array(z.string()).optional(),
+        source_project: z.string().optional().describe('Id dự án nguồn nếu đúc rút từ một dự án'),
+        apply_to_project: z.string().optional().describe('Áp luôn cho dự án này nếu muốn'),
+      },
+    },
+    wrap(async ({ kind, title, content, description, tags, source_project, apply_to_project }) => {
+      const it = library.saveLibraryItem({ kind, title, content, description, tags, sourceProject: source_project || '' });
+      if (apply_to_project) {
+        const p = store.requireProject(apply_to_project);
+        library.applyItemToProjects(kind, it.id, [p.id], true);
+      }
+      return ok(`Đã lưu ${kind} "${it.title}" (id: ${it.id}) tại ${it.file}.${apply_to_project ? ` Đã áp cho dự án ${apply_to_project}.` : ''}`);
+    }),
+  );
+
+  server.registerTool(
+    'list_linked_files',
+    {
+      description: 'Liệt kê thư mục và các file có sẵn của các dự án ĐÃ NỐI với dự án hiện tại, để đọc nội dung hoặc chép sang dùng.',
+      inputSchema: { project: z.string() },
+    },
+    wrap(async ({ project }) => {
+      const p = store.requireProject(project);
+      const rep = store.linkedFilesReport(p.id);
+      if (!rep.length) return ok(`Dự án "${p.name}" chưa nối với dự án nào.`);
+      return ok(rep.map((r) => [
+        `## ${r.name} (id: ${r.id})${r.workdir ? ` · thư mục: ${r.workdir}` : ''}`,
+        r.files.length ? r.files.map((f) => `- [${f.source}] ${f.rel} (${f.size} B) — ${f.path}`).join('\n') : '(chưa có file)',
+      ].join('\n')).join('\n\n'));
+    }),
+  );
+
+  server.registerTool(
+    'read_linked_file',
+    {
+      description: 'Đọc nội dung một file từ một dự án ĐÃ NỐI với dự án hiện tại.',
+      inputSchema: { project: z.string(), other_project: z.string().describe('Id hoặc tên dự án đã nối'), path: z.string().describe('Đường dẫn tương đối hoặc đường dẫn đầy đủ từ list_linked_files') },
+    },
+    wrap(async ({ project, other_project, path: rel }) => {
+      const r = store.readLinkedFile(project, other_project, rel);
+      return ok(`File: ${r.path}\n\n${r.content}`);
+    }),
+  );
+
+  server.registerTool(
+    'copy_linked_file',
+    {
+      description: 'Chép một file (ảnh, video, tài liệu, code…) từ dự án ĐÃ NỐI sang thư mục tài nguyên của dự án hiện tại để sử dụng trực tiếp.',
+      inputSchema: { project: z.string(), other_project: z.string(), file_path: z.string().describe('Đường dẫn đầy đủ của file lấy từ list_linked_files') },
+    },
+    wrap(async ({ project, other_project, file_path }) => {
+      const dest = store.copyFromLinkedProject(project, other_project, file_path);
+      return ok(`Đã chép sang dự án hiện tại: ${dest}`);
     }),
   );
 

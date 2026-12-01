@@ -309,6 +309,8 @@ function normalizeProject(meta) {
   if (!PROJECT_CATEGORIES[m.category]) m.category = 'other';
   if (m.deadline === undefined) m.deadline = null;
   if (!Array.isArray(m.aiQueue)) m.aiQueue = [];
+  if (!Array.isArray(m.rules)) m.rules = [];
+  if (!Array.isArray(m.skills)) m.skills = [];
   // Bản cũ chỉ có một "workdir": coi đó là thư mục chính.
   m.folders = cleanFolders(Array.isArray(m.folders) ? m.folders : m.workdir ? [{ path: m.workdir, label: 'Thư mục chính', primary: true }] : []);
   m.workdir = m.folders.find((f) => f.primary)?.path || null;
@@ -452,7 +454,7 @@ export function updateProject(id, patch) {
   const p = getProject(id);
   if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
   const next = { ...p };
-  for (const k of ['name', 'goal', 'ownerAccountId', 'deadline', 'aiQueue', 'orchestrator', 'orchestratorSessions', 'switchSuggestion', 'autoContinue']) {
+  for (const k of ['name', 'goal', 'ownerAccountId', 'deadline', 'aiQueue', 'orchestrator', 'orchestratorSessions', 'switchSuggestion', 'autoContinue', 'rules', 'skills']) {
     if (patch[k] !== undefined) next[k] = patch[k];
   }
   if (patch.category !== undefined) {
@@ -815,6 +817,121 @@ export function setLinks(id, ids) {
 export function linkedProjects(id) {
   const p = getProject(id);
   return (p?.links || []).map(getProject).filter(Boolean);
+}
+
+/** Danh sách file có sẵn của các dự án đã nối (files/, assets/, và file gần đây trong thư mục làm việc). */
+export function linkedFilesReport(id, { maxPerFolder = 20 } = {}) {
+  const links = linkedProjects(id);
+  const out = [];
+  for (const other of links) {
+    const memoryFiles = listProjectFiles(other.id, { max: maxPerFolder }).map((f) => ({
+      source: 'files',
+      rel: f.path,
+      path: path.join(projectPaths(other.id).files, f.path),
+      size: f.size,
+    }));
+    const assetRoots = [...new Set([other.workdir && fs.existsSync(other.workdir) ? path.join(other.workdir, 'nuaxospt-assets') : null, path.join(other.dir, 'assets')].filter(Boolean))];
+    const assetFiles = [];
+    for (const d of assetRoots) {
+      if (!fs.existsSync(d)) continue;
+      for (const name of fs.readdirSync(d)) {
+        const full = path.join(d, name);
+        try {
+          const s = fs.statSync(full);
+          if (s.isFile()) assetFiles.push({ source: 'assets', rel: name, path: full, size: s.size, mtime: s.mtime.toISOString() });
+        } catch { /* bỏ qua */ }
+      }
+    }
+    assetFiles.sort((a, b) => String(b.mtime).localeCompare(String(a.mtime)));
+    const workFiles = [];
+    for (const fl of other.folders || []) {
+      if (!fs.existsSync(fl.path)) continue;
+      try {
+        for (const e of fs.readdirSync(fl.path, { withFileTypes: true })) {
+          if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+          const full = path.join(fl.path, e.name);
+          if (e.isFile()) {
+            const s = fs.statSync(full);
+            workFiles.push({ source: 'workdir', folder: fl.path, rel: e.name, path: full, size: s.size });
+          }
+          if (workFiles.length >= maxPerFolder) break;
+        }
+      } catch { /* bỏ qua */ }
+    }
+    out.push({
+      id: other.id,
+      name: other.name,
+      goal: other.goal,
+      workdir: other.workdir,
+      folders: other.folders || [],
+      assetsDir: assetRoots[0] || null,
+      files: [...assetFiles.slice(0, maxPerFolder), ...memoryFiles, ...workFiles],
+    });
+  }
+  return out;
+}
+
+/** Đọc một file từ dự án ĐÃ NỐI (chặn đọc nếu hai dự án chưa nối, và chặn thoát thư mục). */
+export function readLinkedFile(projectId, otherQuery, relPath, { maxBytes = 200_000 } = {}) {
+  const p = requireProject(projectId);
+  const other = requireProject(otherQuery);
+  if (!(p.links || []).includes(other.id)) {
+    throw new Error(`Dự án "${other.name}" chưa được nối với "${p.name}". Hãy nối hai dự án trước.`);
+  }
+  const rel = String(relPath || '').trim();
+  if (!rel) throw new Error('Cần đường dẫn file');
+  const roots = [
+    projectPaths(other.id).files,
+    other.workdir && fs.existsSync(other.workdir) ? path.join(other.workdir, 'nuaxospt-assets') : null,
+    path.join(other.dir, 'assets'),
+    ...(other.folders || []).map((f) => f.path),
+  ].filter(Boolean).map((r) => path.resolve(r));
+  // Cho phép truyền đường dẫn tuyệt đối (nếu nằm trong các thư mục hợp lệ của dự án kia) hoặc đường dẫn tương đối.
+  let target = null;
+  if (path.isAbsolute(rel)) {
+    const abs = path.resolve(rel);
+    if (roots.some((r) => abs === r || abs.startsWith(r + path.sep)) && fs.existsSync(abs)) target = abs;
+  } else {
+    for (const r of roots) {
+      const cand = path.resolve(r, rel);
+      if ((cand === r || cand.startsWith(r + path.sep)) && fs.existsSync(cand)) {
+        target = cand;
+        break;
+      }
+    }
+  }
+  if (!target) throw new Error(`Không tìm thấy file "${rel}" trong dự án đã nối "${other.name}"`);
+  const st = fs.statSync(target);
+  if (!st.isFile()) throw new Error(`"${rel}" không phải là file`);
+  if (st.size > maxBytes) return { path: target, content: fs.readFileSync(target, 'utf8').slice(0, maxBytes) + '\n…(file dài, đã cắt bớt)' };
+  return { path: target, content: fs.readFileSync(target, 'utf8') };
+}
+
+/** Chép một file từ dự án đã nối sang thư mục tài nguyên của dự án hiện tại (không ghi đè). */
+export function copyFromLinkedProject(projectId, otherQuery, filePath) {
+  const p = requireProject(projectId);
+  const other = requireProject(otherQuery);
+  if (!(p.links || []).includes(other.id)) throw new Error(`Dự án "${other.name}" chưa được nối với "${p.name}"`);
+  const roots = [
+    projectPaths(other.id).files,
+    other.workdir && fs.existsSync(other.workdir) ? path.join(other.workdir, 'nuaxospt-assets') : null,
+    path.join(other.dir, 'assets'),
+    ...(other.folders || []).map((f) => f.path),
+  ].filter(Boolean).map((r) => path.resolve(r));
+  const abs = path.resolve(filePath);
+  if (!roots.some((r) => abs === r || abs.startsWith(r + path.sep)) || !fs.existsSync(abs)) {
+    throw new Error('File không thuộc dự án đã nối');
+  }
+  const destDir = p.workdir && fs.existsSync(p.workdir) ? path.join(p.workdir, 'nuaxospt-assets') : path.join(p.dir, 'assets');
+  ensureDir(destDir);
+  const ext = path.extname(abs);
+  const base = slugify(path.basename(abs, ext)) || 'file';
+  let dest = path.join(destDir, `${base}${ext.toLowerCase()}`);
+  let i = 2;
+  while (fs.existsSync(dest)) dest = path.join(destDir, `${base}-${i++}${ext.toLowerCase()}`);
+  fs.copyFileSync(abs, dest);
+  appendLog(p.id, `Lấy file "${path.basename(abs)}" từ dự án "${other.name}" → ${path.basename(dest)}`, 'NuaXospt');
+  return dest;
 }
 
 const fold = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase();

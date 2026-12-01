@@ -24,6 +24,7 @@ import * as checkpoints from '../core/checkpoints.js';
 import * as threads from '../core/threads.js';
 import * as router from '../core/router.js';
 import * as autopilot from '../core/autopilot.js';
+import * as library from '../core/library.js';
 import { safeStorage, webContents } from 'electron';
 import os from 'node:os';
 
@@ -952,6 +953,58 @@ const handlers = {
     const r = await backup.restoreFrom(src);
     changed();
     return r;
+  },
+  // ---------- kho Rule & Skill + nối dự án dùng file chéo ----------
+  listLibrary: (kind) => library.listLibrary(kind || null),
+  saveLibraryItem: (item) => {
+    const r = library.saveLibraryItem(item);
+    changed();
+    return r;
+  },
+  deleteLibraryItem: ({ kind, id }) => {
+    library.deleteLibraryItem(kind, id);
+    changed();
+    return true;
+  },
+  importLibraryFile: async ({ kind }) => {
+    const r = await (winAlive()
+      ? dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Markdown / Text', extensions: ['md', 'markdown', 'txt'] }] })
+      : dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Markdown / Text', extensions: ['md', 'markdown', 'txt'] }] }));
+    if (r.canceled) return null;
+    const it = library.importLibraryFile({ kind, filePath: r.filePaths[0] });
+    changed();
+    return it;
+  },
+  extractLibraryFromProject: ({ projectId, kind, title, description }) => {
+    const it = library.extractFromProject(projectId, { kind, title, description });
+    changed();
+    return it;
+  },
+  setProjectLibrary: ({ id, rules, skills }) => {
+    const r = library.setProjectLibrary(id, { rules, skills });
+    changed();
+    return r;
+  },
+  applyLibraryToProjects: ({ kind, id, projectIds, attach = true }) => {
+    const r = library.applyItemToProjects(kind, id, projectIds, attach);
+    changed();
+    return r;
+  },
+  openLibraryFile: ({ kind, id }) => shell.openPath(library.getLibraryItem(kind, id).file),
+  linkedFiles: (id) => store.linkedFilesReport(id),
+  copyLinkedFile: ({ id, otherId, file }) => {
+    const dest = store.copyFromLinkedProject(id, otherId, file);
+    changed();
+    return dest;
+  },
+  openLinkedPath: ({ id, otherId, file }) => {
+    const p = store.requireProject(id);
+    const other = store.requireProject(otherId);
+    if (!(p.links || []).includes(other.id)) throw new Error('Hai dự án chưa được nối');
+    const abs = path.resolve(file);
+    const roots = [store.projectPaths(other.id).files, path.join(other.dir, 'assets'), ...(other.folders || []).map((f) => f.path)].map((r) => path.resolve(r));
+    if (!roots.some((r) => abs === r || abs.startsWith(r + path.sep))) throw new Error('File không thuộc dự án đã nối');
+    return shell.openPath(abs);
   },
 };
 

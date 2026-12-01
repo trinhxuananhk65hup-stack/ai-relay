@@ -141,6 +141,7 @@ function render(force = false) {
   if (view.name === 'project' && !S.projects.some((p) => p.id === view.id)) view = { name: 'home' };
   const el = $('#view');
   if (view.name === 'ai') toolsPage(el);
+  else if (view.name === 'library') libraryPage(el);
   else if (view.name === 'backup') backupPage(el);
   else if (view.name === 'perms') permsPage(el);
   else if (view.name === 'project') projectPage(el, S.projects.find((p) => p.id === view.id));
@@ -160,6 +161,7 @@ function renderSidebar() {
   fill(nav, 
     item('🏠 Tất cả dự án', view.name === 'home', () => go({ name: 'home' }), h('span', { class: 'count', text: String(S.projects.length) })),
     item('🧰 Kho công cụ', view.name === 'ai', () => go({ name: 'ai' })),
+    item('📚 Rule & Skill', view.name === 'library', () => go({ name: 'library' })),
     item('☁︎ Sao lưu', view.name === 'backup', () => go({ name: 'backup' }), S.backup?.failed ? h('span', { class: 'count warn-text', text: '!' }) : null),
     item('🔐 Quyền', view.name === 'perms', () => go({ name: 'perms' })),
     ...groups.map(([s, ps]) => [
@@ -232,7 +234,7 @@ function aiView() {
 }
 
 // ---------- Trang một dự án ----------
-const TABS = [['threads', '💬 Luồng'], ['results', '🏁 Kết quả'], ['overview', 'Tổng quan'], ['tasks', 'Công việc'], ['jobs', 'Việc con'], ['assets', 'Tài nguyên'], ['files', 'Thư mục & file'], ['history', 'Lịch sử'], ['docs', 'Nhật ký & bàn giao']];
+const TABS = [['threads', '💬 Luồng'], ['results', '🏁 Kết quả'], ['overview', 'Tổng quan'], ['tasks', 'Công việc'], ['jobs', 'Việc con'], ['assets', 'Tài nguyên'], ['files', 'Thư mục & file'], ['links', '🔗 Nối & Rule'], ['history', 'Lịch sử'], ['docs', 'Nhật ký & bàn giao']];
 let folderCache = { id: null, at: 0, data: null };
 
 function projectPage(el, p) {
@@ -270,12 +272,14 @@ function projectPage(el, p) {
         moveSel)),
     h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('button', { class: 'small' + (k === tab ? ' active' : ''), onclick: () => go({ ...view, tab: k }) }, label,
       k === 'jobs' && p.openJobs ? h('span', { class: 'tab-count', text: String(p.openJobs) }) : null,
+      k === 'links' && ((p.links?.length || 0) + (p.rules?.length || 0) + (p.skills?.length || 0)) ? h('span', { class: 'tab-count', text: String((p.links?.length || 0) + (p.rules?.length || 0) + (p.skills?.length || 0)) }) : null,
       k === 'threads' && p.threadsRunning ? h('span', { class: 'tab-count', text: `${p.threadsRunning} chạy` }) : null))),
     body));
   if (tab === 'threads') threadsTab(body, p);
   else if (tab === 'results') resultsTab(body, p);
   else if (tab === 'jobs') jobsTab(body, p);
   else if (tab === 'assets') assetsTab(body, p);
+  else if (tab === 'links') linksAndRulesTab(body, p);
   else if (tab === 'history') historyTab(body, p);
   else if (tab === 'overview') overviewTab(body, p);
   else if (tab === 'tasks') tasksTab(body, p);

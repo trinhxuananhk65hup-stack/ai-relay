@@ -20,6 +20,7 @@ import {
 import { latestSessionsFor, sessionToMarkdown } from './sessions.js';
 import { markAutoSave, linkedProjects, readSharedNotes, NEAR_LIMIT_RULE, ACTIVITY_STATES, PROJECT_CATEGORIES } from './store.js';
 import { tasksSummary } from './tasks.js';
+import { libraryContextForProject } from './library.js';
 
 export const HANDOFF_TEMPLATE = `# Bàn giao: <tên dự án>
 
@@ -70,6 +71,8 @@ export function linkedSummary(projectId, { maxChars = 1500 } = {}) {
   const parts = [
     `### ${p.name} (id: ${p.id})`,
     p.goal ? `Mục tiêu: ${p.goal}` : '',
+    p.workdir ? `Thư mục làm việc: ${p.workdir}` : '',
+    p.folders?.length > 1 ? `Thư mục khác: ${p.folders.filter((f) => !f.primary).map((f) => f.path).join(', ')}` : '',
     pick('Đã xong') ? `Đã xong:\n${pick('Đã xong')}` : '',
     pick('Đang làm dở') ? `Đang làm dở:\n${pick('Đang làm dở')}` : '',
     pick('Quyết định quan trọng') ? `Quyết định:\n${pick('Quyết định quan trọng')}` : '',
@@ -128,6 +131,8 @@ export function buildContextText(projectId, { logLines = 15 } = {}) {
   if (p.folders?.length) parts.push('', ...foldersLines(p).map((l) => l.replace(/^Thư mục/, 'Thư mục trên máy')));
   const ts = tasksSummary(projectId);
   if (ts) parts.push('', '=== Công việc (TASKS.md) ===', ts);
+  const lib = libraryContextForProject(projectId);
+  if (lib) parts.push('', '=== Rule & Skill áp dụng ===', lib);
   return parts.join('\n');
 }
 
@@ -231,6 +236,8 @@ export function projectContextForAgent(projectId, { includeDigest = true, logLin
     '## Công việc (TASKS.md)',
     tasksSummary(projectId) || '(chưa có danh sách việc — có thể đề xuất bằng add_task)',
     '',
+    libraryContextForProject(projectId),
+    '',
     '## PROJECT.md',
     docs.project.trim(),
     '',
@@ -256,7 +263,7 @@ export function projectContextForAgent(projectId, { includeDigest = true, logLin
     owner?.nearLimit
       ? 'Tài khoản đang ở chế độ gần hết gói: gọi write_handoff ngắn gọn sau mỗi bước lớn.'
       : 'Chỉ gọi write_handoff khi người dùng yêu cầu bàn giao hoặc khi bạn thấy cảnh báo sắp hết lượt dùng.',
-    'Cần thông tin từ dự án khác: gọi get_project_context với id dự án đó, hoặc search_projects để tìm.',
+    'Cần thông tin từ dự án khác: gọi get_project_context với id dự án đó, hoặc search_projects để tìm. Với dự án ĐÃ NỐI, gọi list_linked_files / read_linked_file / copy_linked_file để đọc và dùng file chéo.',
   );
   return out.filter((x) => x !== '').join('\n');
 }

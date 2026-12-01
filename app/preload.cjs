@@ -16,6 +16,8 @@ const names = [
   'listThreads', 'createThread', 'readThread', 'sendThread', 'smartSend', 'interruptThread', 'clearThreadQueue', 'setRouting', 'setAutopilot', 'submitThreadReply', 'changeThreadTool', 'renameThread', 'markThreadSeen', 'setThreadResult', 'mergeThread', 'discardWorktree', 'archiveThread', 'collectResults', 'exportResults',
   'readChat', 'sendChat', 'setOrchestrator', 'setAutoContinue', 'acceptSwitch', 'dismissSwitch',
   'backupSettings', 'addBackupTarget', 'removeBackupTarget', 'setBackupOptions', 'backupNow', 'history', 'projectAt', 'restoreProjectAt', 'restoreFrom',
+  'listLibrary', 'saveLibraryItem', 'deleteLibraryItem', 'importLibraryFile', 'extractLibraryFromProject', 'setProjectLibrary', 'applyLibraryToProjects', 'openLibraryFile',
+  'linkedFiles', 'copyLinkedFile', 'openLinkedPath',
 ];
 
 const api = {};
