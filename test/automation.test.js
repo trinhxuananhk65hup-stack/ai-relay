@@ -34,7 +34,7 @@ test('AppleScript dán và gửi; chat mới dùng Cmd+N', () => {
   assert.match(s1, /keystroke "v" using command down/);
   assert.match(s1, /key code 36/);
   assert.doesNotMatch(s1, /keystroke "n"/);
-  assert.match(auto.buildPasteScript('ChatGPT', { newChat: true }), /keystroke "n" using command down/);
+  assert.match(auto.buildPasteScript('ChatGPT', { newChat: true }), /keystroke "n" using \{command down\}/);
   assert.doesNotMatch(auto.buildPasteScript('Claude', { send: false }), /key code 36/);
 });
 
@@ -71,4 +71,62 @@ test('ghi nhận lúc AI đọc ngữ cảnh', () => {
   const p = store.createProject({ name: 'Đọc' });
   store.markContextRead(p.id);
   assert.ok(store.getProject(p.id).lastContextReadAt);
+});
+
+test('Gemini và app tự đặt: biết app nào để tự gửi, chặn tên app lạ', async () => {
+  assert.equal(auto.appNameFor({ kind: 'gemini' }), 'Gemini');
+  assert.equal(auto.appNameFor({ kind: 'other', appName: 'Perplexity' }), 'Perplexity');
+  assert.equal(auto.appNameFor({ kind: 'other' }), null);
+  assert.equal(auto.appNameFor({ kind: 'deepseek' }), 'DeepSeek');
+  assert.equal(auto.appNameFor({ kind: 'codex', appName: 'X' }), null);
+  const r = await auto.pasteIntoApp({ kind: 'other', appName: 'a" to do shell script "x' });
+  assert.equal(r.ok, false);
+  const cfg = store.loadConfig();
+  cfg.accounts.push({ id: 'g', name: 'Gemini · a@gmail.com', email: 'a@gmail.com', aiName: 'Gemini', kind: 'other' });
+  store.saveConfig(cfg);
+  assert.equal(store.getAccount('g').kind, 'gemini');
+});
+
+test('ngữ cảnh cho AI không có cầu nối: tự đủ, chép nội dung file chữ, làm tiếp ngay', async () => {
+  const handoff = await import('../core/handoff.js');
+  const p = store.createProject({ name: 'Video Gemini' });
+  store.saveProjectFile(p.id, 'kich-ban/tap-1.md', 'Cảnh 1: mở đầu bằng bát phở');
+  store.saveProjectFile(p.id, 'anh/bia.png', 'x');
+  const t = handoff.buildContextText(p.id);
+  assert.match(t, /KHÔNG truy cập được file trên máy Mac/);
+  assert.match(t, /BẮT ĐẦU NGAY/);
+  assert.match(t, /=== FILE files\/kich-ban\/tap-1.md ===\nCảnh 1: mở đầu bằng bát phở/);
+  assert.match(t, /- anh\/bia.png/);
+});
+
+test('hồ sơ app: phím tắt, web không có app, sửa/thêm/xoá app', async () => {
+  const apps = await import('../core/apps.js');
+  assert.equal(auto.keyToAppleScript('cmd+shift+o'), 'keystroke "o" using {command down, shift down}');
+  assert.equal(auto.keyToAppleScript('cmd+enter'), 'key code 36 using {command down}');
+  assert.throws(() => auto.keyToAppleScript('cmd+"'));
+  const web = auto.buildPasteScript({ appName: '', url: 'https://chat.deepseek.com', sendKey: 'enter', openDelay: 3 }, { newChat: true });
+  assert.match(web, /open location "https:\/\/chat.deepseek.com"/);
+  assert.doesNotMatch(web, /tell process/);
+  const gem = auto.buildPasteScript(store.getAppProfile('gemini'), { newChat: true });
+  assert.match(gem, /keystroke "o" using \{command down, shift down\}/);
+  assert.equal(apps.guessApp(store.listApps(), 'Claude Code Max'), 'claude-code');
+  assert.equal(apps.guessApp(store.listApps(), 'Gemini Ultra'), 'gemini');
+  assert.equal(apps.guessApp(store.listApps(), 'Kimi'), 'other');
+  // sửa app có sẵn: không đổi được cầu nối
+  const g = store.saveApp('gemini', { label: 'Gemini', appName: 'Gemini', newChatKey: 'Cmd+N', bridge: 'mcp' });
+  assert.equal(g.newChatKey, 'cmd+n');
+  assert.equal(g.bridge, 'none');
+  assert.equal(store.resetApp('gemini').newChatKey, 'cmd+shift+o');
+  // thêm app mới
+  const k = store.saveApp(null, { label: 'Kimi', url: 'https://kimi.com', aliases: 'kimi, moonshot' });
+  assert.equal(k.id, 'kimi');
+  assert.deepEqual(k.aliases, ['kimi', 'moonshot']);
+  assert.throws(() => store.saveApp(null, { label: 'X', url: 'http://x.com' }), /https/);
+  assert.throws(() => store.saveApp(null, { label: 'X', appName: 'a"b' }), /không hợp lệ/);
+  assert.throws(() => store.saveApp(null, { label: 'X', newChatKey: 'bấm chuột' }), /không hợp lệ/);
+  const acc = store.addAccount({ email: 'k@x.com', aiName: 'Kimi', kind: 'kimi' });
+  assert.equal(auto.appNameFor(acc), 'Kimi');
+  assert.throws(() => store.resetApp('kimi'), /Còn tài khoản/);
+  store.removeAccount(acc.id);
+  assert.equal(store.resetApp('kimi'), null);
 });

@@ -1,16 +1,14 @@
 // Kho dữ liệu dự án của NuaXospt: tài khoản, dự án, bàn giao, nhật ký, quyết định.
 // Mọi thứ là file chữ thường trên máy người dùng, mở được bằng bất kỳ trình soạn thảo nào.
+import { BUILTIN_APPS, mergeApps, cleanProfile } from './apps.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { relayHome, projectsDir, configPath, projectDir } from './paths.js';
 
-export const ACCOUNT_KINDS = {
-  'claude-desktop': { label: 'Claude Desktop', mcp: true },
-  'claude-code': { label: 'Claude Code', mcp: true },
-  codex: { label: 'Codex', mcp: true },
-  chatgpt: { label: 'ChatGPT', mcp: false },
-  other: { label: 'AI khác', mcp: false },
-};
+// Loại tài khoản = id của hồ sơ app AI (xem core/apps.js). Giữ tên ACCOUNT_KINDS cho mã cũ.
+export const ACCOUNT_KINDS = Object.fromEntries(
+  Object.entries(BUILTIN_APPS).map(([id, a]) => [id, { label: a.label, mcp: a.bridge !== 'none' }]),
+);
 
 const DEFAULT_CONFIG = {
   version: 1,
@@ -92,6 +90,8 @@ export function loadConfig() {
     if (a.email === undefined) a.email = a.name || '';
     if (a.aiName === undefined) a.aiName = '';
     if (!a.name) a.name = accountDisplayName(a);
+    // Bản 0.3.3 chưa có loại Gemini: con AI tên Gemini được tạo với loại "AI khác".
+    if (a.kind === 'other' && /gemini/i.test(a.aiName || '')) a.kind = 'gemini';
   }
   return cfg;
 }
@@ -111,6 +111,45 @@ export function updateSettings(patch) {
   return saveConfig(cfg);
 }
 
+// ---------- hồ sơ app AI ----------
+export function listApps() {
+  return mergeApps(loadConfig().apps || {});
+}
+
+export function getAppProfile(id) {
+  return listApps()[id] || null;
+}
+
+/** Sửa hồ sơ có sẵn (lưu phần khác mặc định) hoặc thêm app mới (id = null). */
+export function saveApp(id, data) {
+  const cfg = loadConfig();
+  cfg.apps = cfg.apps || {};
+  const all = mergeApps(cfg.apps);
+  const base = id && all[id] ? all[id] : BUILTIN_APPS.other;
+  const clean = cleanProfile(data, base);
+  const keep = ['label', 'appName', 'url', 'newChatKey', 'sendKey', 'openDelay', 'aliases', 'limitHint'];
+  const stored = Object.fromEntries(keep.map((k) => [k, clean[k]]));
+  if (!id) {
+    const b = slugify(clean.label);
+    id = b;
+    let n = 2;
+    while (all[id]) id = `${b}-${n++}`;
+  } else if (!all[id]) throw new Error(`Không tìm thấy app ${id}`);
+  cfg.apps[id] = stored;
+  saveConfig(cfg);
+  return listApps()[id];
+}
+
+/** App có sẵn: về mặc định. App tự thêm: xoá (nếu không tài khoản nào đang dùng). */
+export function resetApp(id) {
+  const cfg = loadConfig();
+  if (!cfg.apps?.[id]) return listApps()[id] || null;
+  if (!BUILTIN_APPS[id] && cfg.accounts.some((a) => a.kind === id)) throw new Error('Còn tài khoản đang dùng app này, hãy đổi app cho tài khoản đó trước.');
+  delete cfg.apps[id];
+  saveConfig(cfg);
+  return listApps()[id] || null;
+}
+
 export function listAccounts() {
   return loadConfig().accounts;
 }
@@ -122,11 +161,11 @@ export function accountDisplayName({ email, aiName }) {
   return ai && e ? `${ai} · ${e}` : ai || e;
 }
 
-export function addAccount({ name, email, aiName = '', kind, note = '' }) {
+export function addAccount({ name, email, aiName = '', kind, note = '', appName = '' }) {
   email = String(email || name || '').trim();
   aiName = String(aiName || '').trim();
   if (!email && !aiName) throw new Error('Cần nhập email (tài khoản đăng nhập) hoặc tên con AI');
-  if (!ACCOUNT_KINDS[kind]) throw new Error(`Loại tài khoản không hợp lệ: ${kind}`);
+  if (!listApps()[kind]) throw new Error(`Loại tài khoản không hợp lệ: ${kind}`);
   const cfg = loadConfig();
   const display = accountDisplayName({ email, aiName });
   const base = slugify(display);
@@ -134,6 +173,7 @@ export function addAccount({ name, email, aiName = '', kind, note = '' }) {
   let i = 2;
   while (cfg.accounts.some((a) => a.id === id)) id = `${base}-${i++}`;
   const acc = { id, name: display, email, aiName, kind, note };
+  if (String(appName).trim()) acc.appName = String(appName).trim();
   // Đặt cạnh các con AI khác của cùng email để dễ nhìn.
   let at = -1;
   cfg.accounts.forEach((a, idx) => {
@@ -155,8 +195,9 @@ export function updateAccount(id, patch) {
   if (!acc.email && !acc.aiName) throw new Error('Cần nhập email hoặc tên con AI');
   acc.name = accountDisplayName(acc);
   if (patch.note !== undefined) acc.note = patch.note;
+  if (patch.appName !== undefined) acc.appName = String(patch.appName).trim();
   if (patch.kind) {
-    if (!ACCOUNT_KINDS[patch.kind]) throw new Error('Loại tài khoản không hợp lệ');
+    if (!listApps()[patch.kind]) throw new Error('Loại tài khoản không hợp lệ');
     acc.kind = patch.kind;
   }
   saveConfig(cfg);

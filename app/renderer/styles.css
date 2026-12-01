@@ -166,3 +166,8 @@ details summary { cursor: pointer; margin: 6px 0; }
 .inline input[type=checkbox] { flex: 0 0 auto; width: auto; margin: 0 8px 0 0; }
 label.inline { justify-content: flex-start; font-weight: 400; }
 .steps.choices .step h3::before { display: none; }
+.copy-box { position: relative; }
+.copy-box .copy-btn { position: absolute; top: 6px; right: 8px; background: var(--panel); z-index: 1; }
+.copy-box pre.prompt { padding-top: 34px; }
+.links.apps-list { max-height: 300px; }
+.bridge-row .badge { margin-left: 6px; }

@@ -122,3 +122,8 @@ Bấm **+ Tài khoản**, nhập email đăng nhập và tự đặt **tên con 
 
 ### Kéo dự án sang con AI khác
 Khi thả dự án vào cột khác, NuaXospt hỏi: **Viết bàn giao mới** (nhờ AI cũ viết lại, tốn một ít lượt dùng) hay **Dùng bàn giao gần nhất** (chuyển ngay, hiện rõ bàn giao đó cách đây bao lâu và xem trước được).
+
+### Danh mục app AI và app tự thêm
+Có sẵn: Claude Desktop, Claude Code, Codex, Cursor (có cầu nối), ChatGPT, Gemini, Microsoft Copilot, Grok, Perplexity, DeepSeek, Mistral Le Chat, Poe. Vào **Cài đặt → Ứng dụng AI** để sửa (tên app trên Mac, địa chỉ web, phím mở chat mới, phím gửi, thời gian chờ app mở, từ khoá nhận diện, dấu hiệu sắp hết lượt) hoặc **+ Thêm app AI**. Nút **Dán thử** kiểm tra ngay.
+
+Với app không có cầu nối (ChatGPT, Gemini…), NuaXospt dán **toàn bộ ngữ cảnh kèm nội dung các file chữ** của dự án, nói rõ AI không cần truy cập máy, và yêu cầu AI tóm tắt rồi làm tiếp ngay. Ảnh/video/file lớn thì kéo vào tay. Mọi ô lời nhắn/lệnh đều có nút **📋 Sao chép**.

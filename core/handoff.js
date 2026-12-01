@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ACCOUNT_KINDS,
+  getAppProfile,
   getAccount,
   getProject,
   listProjects,
@@ -31,7 +31,7 @@ export const HANDOFF_TEMPLATE = `# Bàn giao: <tên dự án>
 ## File quan trọng
 ## Ghi chú`;
 
-const supportsMcp = (acc) => !!(acc && ACCOUNT_KINDS[acc.kind]?.mcp);
+const supportsMcp = (acc) => !!(acc && getAppProfile(acc.kind)?.mcp);
 
 /** Lời nhắn dán vào AI hiện tại (tài khoản A) để nó viết bàn giao. */
 export function handoffRequestPrompt(projectId, account) {
@@ -97,9 +97,11 @@ export function buildContextText(projectId, { logLines = 15 } = {}) {
   const p = getProject(projectId);
   const docs = readProjectDocs(projectId);
   const files = listProjectFiles(projectId);
+  const { inlined, attach } = inlineTextFiles(projectId, files);
   const parts = [
-    `Bạn tiếp nhận dự án "${p.name}" từ một AI khác. Toàn bộ ngữ cảnh ở dưới.`,
-    'Hãy đọc kỹ, rồi tóm tắt lại hiện trạng và bước tiếp theo trong 5 đến 10 dòng, và CHỜ tôi xác nhận trước khi làm tiếp.',
+    `[NuaXospt] Bạn tiếp nhận dự án "${p.name}" từ một AI khác. Đây là TOÀN BỘ ngữ cảnh, kèm nội dung các file chữ của dự án.`,
+    'Bạn KHÔNG truy cập được file trên máy Mac của tôi, và KHÔNG cần: mọi thứ cần thiết đã nằm trong tin nhắn này. Đừng yêu cầu tôi tải lên file đã có nội dung bên dưới.',
+    'Cách làm: tóm tắt hiện trạng trong 3 đến 5 dòng, rồi BẮT ĐẦU NGAY bước tiếp theo đầu tiên mà bạn làm được trong cuộc trò chuyện (viết code, kịch bản, prompt, hướng dẫn...). Việc phải làm trên máy thì ghi rõ lệnh/thao tác để tôi làm, kèm khối code để tôi sao chép. Chỉ hỏi lại khi thật sự thiếu thông tin.',
     'Không lặp lại những cách đã ghi là "đã thử nhưng không được".',
     '',
     '=== PROJECT.md ===',
@@ -118,11 +120,35 @@ export function buildContextText(projectId, { logLines = 15 } = {}) {
   if (docs.autoDigest && isDigestNewer(projectId)) {
     parts.push('', '=== Tóm tắt tự động từ phiên làm việc gần nhất (mới hơn bản bàn giao) ===', docs.autoDigest.slice(0, 12000));
   }
-  if (files.length) {
-    parts.push('', `=== File đính kèm (tôi sẽ tải lên): ${files.length} file ===`, ...files.map((f) => `- ${f.path}`));
+  for (const f of inlined) parts.push('', `=== FILE files/${f.path} ===`, f.text.trimEnd(), `=== HẾT FILE files/${f.path} ===`);
+  if (attach.length) {
+    parts.push('', `=== File không chép được vào tin nhắn (ảnh, video, file lớn): ${attach.length} file, tôi sẽ kéo vào nếu bạn cần ===`, ...attach.map((f) => `- ${f.path}`));
   }
   if (p.workdir) parts.push('', `Thư mục làm việc trên máy: ${p.workdir}`);
   return parts.join('\n');
+}
+
+const TEXT_EXT = /\.(md|markdown|txt|json|ya?ml|toml|csv|tsv|srt|vtt|js|mjs|cjs|ts|tsx|jsx|py|sh|command|html|css|xml|sql|ini|env\.example)$/i;
+
+/** Chép nội dung các file chữ nhỏ vào ngữ cảnh (AI không có cầu nối không đọc được máy). */
+export function inlineTextFiles(projectId, files, { perFile = 40_000, total = 120_000 } = {}) {
+  const root = projectPaths(projectId).files;
+  const inlined = [];
+  const attach = [];
+  let used = 0;
+  for (const f of files) {
+    if (TEXT_EXT.test(f.path) && f.size <= perFile && used + f.size <= total) {
+      try {
+        inlined.push({ path: f.path, text: fs.readFileSync(path.join(root, f.path), 'utf8') });
+        used += f.size;
+        continue;
+      } catch {
+        /* rơi xuống danh sách cần kéo vào */
+      }
+    }
+    attach.push(f);
+  }
+  return { inlined, attach };
 }
 
 /** Lời nhắn đầu tiên gửi cho AI ở tài khoản B. */

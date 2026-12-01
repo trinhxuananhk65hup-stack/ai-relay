@@ -1,6 +1,6 @@
 {
   "name": "nuaxospt",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "description": "Chuyển dự án giữa các tài khoản/ứng dụng AI (Claude, ChatGPT, Codex) mà không mất ngữ cảnh",
   "type": "module",
   "main": "app/main.mjs",

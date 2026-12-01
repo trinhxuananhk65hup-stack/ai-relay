@@ -60,9 +60,9 @@ async function autoHandoff(id) {
     store.appendLog(id, written ? `Tự bàn giao qua ${acc.kind === 'codex' ? 'Codex' : 'Claude Code'}` : `Tự bàn giao không thành công: ${r.error || 'AI không ghi'}`, 'NuaXospt');
     return { method: 'cli', ok: written, tool: acc.kind, error: written ? null : r.error || 'AI chưa ghi bàn giao.', prompt };
   }
-  if (acc && automation.DESKTOP_APPS[acc.kind] && cfg.autoPaste) {
+  if (automation.appNameFor(acc) && cfg.autoPaste) {
     if (!accessibilityOk(true)) return { method: 'need-permission', prompt };
-    const r = await automation.pasteIntoApp(acc.kind, { newChat: false });
+    const r = await automation.pasteIntoApp(acc, { newChat: false });
     if (!r.ok) return { method: r.needPermission ? 'need-permission' : 'manual', prompt, error: r.error };
     return { method: acc.kind === 'claude-desktop' ? 'desktop' : 'desktop-reply', prompt, since: p.lastHandoffAt };
   }
@@ -76,13 +76,13 @@ async function autoResume(id, to) {
   const prompt = handoff.resumePrompt(id, to);
   clipboard.writeText(prompt);
   const cfg = store.loadConfig();
-  const canPaste = !!(to && automation.DESKTOP_APPS[to.kind] && cfg.autoPaste);
+  const canPaste = !!(automation.appNameFor(to) && cfg.autoPaste);
   if (canPaste && cfg.resumeMode === 'newchat' && accessibilityOk(false)) {
-    const r = await automation.pasteIntoApp(to.kind, { newChat: true });
+    const r = await automation.pasteIntoApp(to, { newChat: true });
     if (r.ok) store.markResumeSent(id, { accountId: to.id, how: 'tự mở chat mới' });
     return { prompt, autoSent: r.ok, error: r.ok ? null : r.error };
   }
-  if (canPaste) openAiApp(to.kind);
+  if (canPaste) openAiApp(to.id);
   return { prompt, autoSent: false, canSend: canPaste };
 }
 
@@ -91,10 +91,10 @@ async function sendResume(id) {
   const p = store.getProject(id);
   if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
   const to = store.getAccount(p.ownerAccountId);
-  if (!to || !automation.DESKTOP_APPS[to.kind]) throw new Error('Tài khoản này không tự gửi được, hãy dán tay.');
+  if (!automation.appNameFor(to)) throw new Error('Tài khoản này chưa có app trên Mac để tự gửi, hãy dán tay (hoặc ghi "Tên app trên Mac" khi sửa tài khoản).');
   if (!accessibilityOk(true)) return { ok: false, needPermission: true };
   clipboard.writeText(handoff.resumePrompt(id, to));
-  const r = await automation.pasteIntoApp(to.kind, { newChat: false });
+  const r = await automation.pasteIntoApp(to, { newChat: false });
   if (r.ok) store.markResumeSent(id, { accountId: to.id, how: 'gửi vào chat bạn chọn' });
   return r;
 }
@@ -145,18 +145,19 @@ function mcpLaunch() {
   };
 }
 
-const APP_NAMES = { 'claude-desktop': 'Claude', chatgpt: 'ChatGPT', codex: 'Codex' };
-const APP_URLS = { 'claude-desktop': 'https://claude.ai', chatgpt: 'https://chatgpt.com', codex: 'https://chatgpt.com/codex' };
-
-function openAiApp(kind) {
-  const name = APP_NAMES[kind];
-  if (process.platform === 'darwin' && name) {
-    execFile('open', ['-a', name], (err) => {
-      if (err && APP_URLS[kind]) shell.openExternal(APP_URLS[kind]);
+/** Mở app AI: nhận id tài khoản (dùng hồ sơ app + tên app riêng) hoặc id hồ sơ app. */
+function openAiApp(target) {
+  const a = store.getAccount(target) || { kind: target };
+  const prof = automation.profileFor(a) || store.getAppProfile(a.kind);
+  if (!prof) return;
+  const web = () => prof.url && shell.openExternal(prof.url);
+  if (process.platform === 'darwin' && prof.appName) {
+    execFile('open', ['-a', prof.appName], (err) => {
+      if (err) web();
     });
     return;
   }
-  if (APP_URLS[kind]) shell.openExternal(APP_URLS[kind]);
+  web();
 }
 
 function projectView(p) {
@@ -179,8 +180,8 @@ function fullState() {
   }
   return {
     home: relayHome(),
-    accounts: cfg.accounts,
-    kinds: store.ACCOUNT_KINDS,
+    accounts: cfg.accounts.map((a) => ({ ...a, app: automation.appNameFor(a) || (a.kind === 'codex' ? 'Codex' : null) })),
+    kinds: store.listApps(),
     projects: store.listProjects().map(projectView),
     settings: {
       dailyTime: cfg.dailyTime,
@@ -241,9 +242,10 @@ const handlers = {
     openAccessibilitySettings();
     return true;
   },
-  testPaste: async () => {
-    clipboard.writeText('Thử NuaXospt: nếu bạn thấy dòng này trong ô chat của Claude thì tự gửi đã hoạt động (không cần gửi).');
-    return automation.pasteIntoApp('claude-desktop', { send: false });
+  testPaste: async (kind) => {
+    const k = typeof kind === 'string' && kind ? kind : 'claude-desktop';
+    clipboard.writeText('Thử NuaXospt: nếu bạn thấy dòng này trong ô chat thì tự gửi đã hoạt động (không cần gửi).');
+    return automation.pasteIntoApp(k, { send: false });
   },
   startMove: ({ id, toAccountId }) => {
     const p = store.requestMove(id, toAccountId);
@@ -266,6 +268,8 @@ const handlers = {
     return { project: projectView(p), to, ...r };
   },
   cancelMove: (id) => projectView(store.cancelMove(id)),
+  saveApp: ({ id, data }) => store.saveApp(id || null, data),
+  resetApp: (id) => store.resetApp(id),
   sendResume: (id) => sendResume(id),
   openFolder: (id) => shell.openPath(store.getProject(id).dir),
   openFiles: (id) => shell.openPath(store.projectPaths(id).files),

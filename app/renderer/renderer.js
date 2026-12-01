@@ -131,10 +131,10 @@ function column(a) {
       const ok = S.integrations[a.kind]?.installed;
       meta.push(h('span', { class: 'badge ' + (ok ? 'ok' : 'warn'), text: ok ? 'Đã cài cầu nối' : 'Chưa cài cầu nối' }));
     }
-    if (a.kind === 'claude-desktop' || a.kind === 'claude-code') {
+    if (S.kinds[a.kind]?.bridge === 'mcp' || a.kind === 'claude-code') {
       meta.push(h('button', {
         class: 'small ' + (a.nearLimit ? 'primary' : ''),
-        title: a.nearLimit ? 'Bấm để tắt chế độ gần hết gói' : 'Bấm khi Claude báo đã dùng 95% gói',
+        title: a.nearLimit ? 'Bấm để tắt chế độ gần hết gói' : `Bấm khi ${kindLabel(a.kind)} báo đã dùng 95% gói. ${S.kinds[a.kind]?.limitHint || ''}`,
         onclick: () => toggleNearLimit(a),
       }, a.nearLimit ? `Đã tới 95% · ${ago(a.nearLimitSince)}` : 'Đã tới 95%?'));
     }
@@ -155,7 +155,7 @@ function column(a) {
           a.email ? h('div', { class: 'col-email', text: a.email }) : null)
           : h('h2', { text: 'Chưa gán tài khoản' }),
         a ? h('div', { class: 'row' },
-          ['claude-desktop', 'chatgpt', 'codex'].includes(a.kind) ? h('button', { class: 'small', title: 'Mở ứng dụng', onclick: () => R.openAiApp(a.kind) }, 'Mở') : null,
+          a.app ? h('button', { class: 'small', title: `Mở ${a.app}`, onclick: () => R.openAiApp(a.id) }, 'Mở') : null,
           h('button', { class: 'small', title: 'Sửa tài khoản', onclick: () => accountDialog(a) }, '✎')) : null),
       h('div', { class: 'col-meta' }, meta)),
     body);
@@ -215,7 +215,7 @@ async function toggleNearLimit(a) {
   openModal(`${a.name}: đã tới 95%`, [
     h('p', {}, 'Từ giờ, Claude sẽ tự ghi một bản bàn giao ngắn sau mỗi bước lớn cho các dự án của tài khoản này (tốn vài trăm token mỗi lần).'),
     h('p', {}, 'Nếu đang có cuộc trò chuyện mở, hãy dán lời nhắn sau vào đó (đã sao chép sẵn) để Claude áp dụng ngay:'),
-    h('pre', { class: 'prompt', text: r.prompt }),
+    copyBox(r.prompt),
     h('p', { class: 'muted small-text', text: 'Cuộc trò chuyện mới sẽ tự biết qua cầu nối, không cần dán. Khi gói được làm mới, bấm lại nút để tắt.' }),
   ], [
     h('button', { onclick: () => R.openAiApp('claude-desktop') }, 'Mở Claude'),
@@ -224,33 +224,43 @@ async function toggleNearLimit(a) {
 }
 
 // ---------- tài khoản ----------
-// Đoán cách kết nối từ tên con AI người dùng gõ.
+// Đoán app AI từ tên con AI người dùng gõ (theo từ khoá của từng hồ sơ app, khớp dài nhất).
 function guessKind(aiName) {
-  const s = String(aiName || '').toLowerCase();
-  if (/claude\s*code/.test(s)) return 'claude-code';
-  if (/codex/.test(s)) return 'codex';
-  if (/claude/.test(s)) return 'claude-desktop';
-  if (/chat\s*gpt|gpt|openai/.test(s)) return 'chatgpt';
-  return s.trim() ? 'other' : null;
+  const t = String(aiName || '').toLowerCase();
+  if (!t.trim()) return null;
+  let best = null;
+  let len = 0;
+  for (const ap of Object.values(S.kinds)) for (const al of ap.aliases || []) if (al && t.includes(al) && al.length > len) [best, len] = [ap.id, al.length];
+  return best || 'other';
 }
-const AI_SUGGESTIONS = ['Claude', 'Claude Code', 'ChatGPT', 'Codex', 'Gemini', 'Grok', 'Perplexity', 'Copilot', 'DeepSeek'];
+const aiSuggestions = () => Object.values(S.kinds).filter((k) => k.id !== 'other').map((k) => k.label);
 
 function accountDialog(a = null) {
   const emails = [...new Set(S.accounts.map((x) => x.email).filter(Boolean))];
   const email = h('input', { type: 'text', value: a ? a.email || '' : '', placeholder: 'Ví dụ: umibiovietnam@gmail.com', list: 'nx-emails' });
   const aiName = h('input', { type: 'text', value: a?.aiName || '', placeholder: 'Ví dụ: Claude Ultra, ChatGPT Plus, Gemini…', list: 'nx-ai-names' });
-  const kind = h('select', {}, Object.entries(S.kinds).map(([k, v]) => h('option', { value: k, selected: a?.kind === k }, v.label)));
+  const kind = h('select', {},
+    h('optgroup', { label: 'Có cầu nối (AI tự đọc/ghi bộ nhớ dự án)' }, Object.values(S.kinds).filter((k) => k.bridge !== 'none').map((v) => h('option', { value: v.id, selected: a?.kind === v.id }, v.label))),
+    h('optgroup', { label: 'Tự dán và gửi' }, Object.values(S.kinds).filter((k) => k.bridge === 'none').map((v) => h('option', { value: v.id, selected: a?.kind === v.id }, v.label))));
   let kindTouched = !!a;
-  kind.addEventListener('change', () => (kindTouched = true));
+  kind.addEventListener('change', () => { kindTouched = true; syncAppRow(); });
   aiName.addEventListener('input', () => {
     const g = guessKind(aiName.value);
     if (g && !kindTouched) kind.value = g;
+    syncAppRow();
   });
   const lists = [
     h('datalist', { id: 'nx-emails' }, emails.map((e) => h('option', { value: e }))),
-    h('datalist', { id: 'nx-ai-names' }, AI_SUGGESTIONS.map((e) => h('option', { value: e }))),
+    h('datalist', { id: 'nx-ai-names' }, aiSuggestions().map((e) => h('option', { value: e }))),
   ];
   const note = h('input', { type: 'text', value: a?.note || '', placeholder: 'Ví dụ: gói Pro, ngày gia hạn…' });
+  const appHint = h('p', { class: 'muted small-text' });
+  const syncAppRow = () => {
+    const ap = S.kinds[kind.value];
+    appHint.replaceChildren(
+      ap ? `${ap.appName ? `App trên Mac: ${ap.appName}` : ap.url ? `Mở trên web: ${ap.url}` : 'Chưa có app hay địa chỉ web'} · ${ap.bridge === 'none' ? 'gửi bằng cách dán tự động' : 'có cầu nối, AI tự đọc/ghi bộ nhớ dự án'}. ` : '',
+      h('button', { class: 'link', onclick: () => appDialog(kind.value) }, 'Sửa thông tin app này'));
+  };
   const foot = [];
   if (a) {
     foot.push(h('button', { onclick: async () => {
@@ -270,10 +280,62 @@ function accountDialog(a = null) {
     h('label', {}, 'Email đăng nhập ', h('span', { class: 'hint', text: '(một email có thể thêm nhiều lần, mỗi lần một con AI)' })), email,
     h('label', {}, 'Tên con AI ', h('span', { class: 'hint', text: '(bạn tự đặt, ví dụ "Claude Ultra")' })), aiName,
     h('label', {}, 'Cách NuaXospt kết nối ', h('span', { class: 'hint', text: '(tự chọn theo tên con AI, có thể đổi)' })), kind,
+    appHint,
     lists,
     h('label', {}, 'Ghi chú ', h('span', { class: 'hint', text: '(không bắt buộc)' })), note,
   ], foot);
+  syncAppRow();
   (a ? aiName : email).focus();
+}
+
+/** Sửa hồ sơ một app AI (hoặc thêm app mới khi id = null). */
+function appDialog(id) {
+  const ap = id ? S.kinds[id] : { label: '', appName: '', url: '', newChatKey: '', sendKey: 'enter', openDelay: 1.5, aliases: [], limitHint: '', bridge: 'none' };
+  const f = (v, ph, type = 'text') => h('input', { type, value: v ?? '', placeholder: ph });
+  const label = f(ap.label, 'Ví dụ: Kimi');
+  const appName = f(ap.appName, 'Đúng tên trong thư mục Applications, ví dụ "Perplexity". Để trống nếu chỉ dùng web');
+  const url = f(ap.url, 'https://… (mở khi không có app trên Mac)');
+  const newChat = f(ap.newChatKey, 'Ví dụ: cmd+n, cmd+shift+o. Để trống nếu không có');
+  newChat.setAttribute('list', 'nx-keys');
+  const send = h('select', {}, [['enter', 'Enter'], ['cmd+enter', 'Cmd + Enter'], ['ctrl+enter', 'Ctrl + Enter']].map(([v, t]) => h('option', { value: v, selected: ap.sendKey === v }, t)));
+  const delay = f(String(ap.openDelay ?? 1.5), '', 'number');
+  delay.setAttribute('step', '0.5');
+  const aliases = f((ap.aliases || []).join(', '), 'Ví dụ: kimi, moonshot');
+  const hint = f(ap.limitHint, 'Ví dụ: app báo "đã đạt giới hạn"');
+  const foot = [h('button', { onclick: () => settingsDialog() }, 'Quay lại')];
+  if (id && ap.edited) {
+    foot.push(h('button', { onclick: async () => {
+      if (!ap.builtin && !confirm(`Xoá app "${ap.label}"?`)) return;
+      if (await safe(() => R.resetApp(id), ap.builtin ? 'Đã khôi phục mặc định' : 'Đã xoá app')) {
+        await refresh();
+        settingsDialog();
+      }
+    } }, ap.builtin ? 'Khôi phục mặc định' : 'Xoá app'));
+  }
+  if (id && (ap.appName || ap.url) && ap.bridge !== 'cli') {
+    foot.push(h('button', { title: 'Mở app và dán thử một dòng, không gửi', onclick: () => safe(() => R.testPaste(id)).then((r) => r && toast(r.ok ? `Đã dán thử vào ${ap.label} (không gửi)` : `Chưa được: ${r.error || ''}`, !r.ok)) }, 'Dán thử'));
+  }
+  foot.push(h('button', { class: 'primary', onclick: async () => {
+    const data = { label: label.value, appName: appName.value, url: url.value, newChatKey: newChat.value, sendKey: send.value, openDelay: Number(delay.value), aliases: aliases.value, limitHint: hint.value };
+    if (await safe(() => R.saveApp({ id, data }), 'Đã lưu thông tin app')) {
+      await refresh();
+      settingsDialog();
+    }
+  } }, 'Lưu'));
+  openModal(id ? `App AI: ${ap.label}` : 'Thêm app AI', [
+    ap.bridge !== 'none'
+      ? h('p', { class: 'muted small-text', text: 'App này có cầu nối: AI tự đọc và ghi bộ nhớ dự án. Phần dưới chỉ dùng để mở app và gửi lời nhắn.' })
+      : h('p', { class: 'muted small-text', text: 'App này không có cầu nối: NuaXospt mở app, dán toàn bộ ngữ cảnh dự án vào ô chat rồi gửi (cần quyền Trợ năng).' }),
+    h('label', {}, 'Tên hiển thị'), label,
+    h('label', {}, 'Tên app trên Mac'), appName,
+    h('label', {}, 'Địa chỉ web'), url,
+    h('label', {}, 'Phím mở chat mới ', h('span', { class: 'hint', text: '(dùng khi bật "Tự mở chat mới" trong Cài đặt)' })), newChat,
+    h('datalist', { id: 'nx-keys' }, ['cmd+n', 'cmd+shift+o', 'cmd+k', 'cmd+l', 'cmd+shift+n', 'cmd+t'].map((k) => h('option', { value: k }))),
+    h('label', {}, 'Phím gửi tin nhắn'), send,
+    h('label', {}, 'Chờ app mở (giây) ', h('span', { class: 'hint', text: '(tăng lên nếu app mở chậm và bị dán hụt)' })), delay,
+    h('label', {}, 'Từ khoá nhận ra app ', h('span', { class: 'hint', text: '(khi bạn gõ tên con AI có từ này, NuaXospt tự chọn app này)' })), aliases,
+    h('label', {}, 'Dấu hiệu sắp hết lượt ', h('span', { class: 'hint', text: '(để nhắc bạn bấm "Đã tới 95%")' })), hint,
+  ], foot);
 }
 
 // ---------- dự án ----------
@@ -376,7 +438,7 @@ async function handoffNow(p) {
   const r = await safe(() => R.autoHandoff(p.id));
   if (!r) return closeModal();
   status.textContent = METHOD_TEXT[r.method](r);
-  const promptBox = h('details', {}, h('summary', { class: 'small-text muted', text: 'Xem lời nhắn (đã sao chép sẵn)' }), h('pre', { class: 'prompt', text: r.prompt }));
+  const promptBox = h('details', {}, h('summary', { class: 'small-text muted', text: 'Xem lời nhắn (đã sao chép sẵn)' }), copyBox(r.prompt));
   if (r.method === 'cli') {
     extra.replaceChildren(r.ok ? h('span') : promptBox);
     refresh();
@@ -399,11 +461,23 @@ async function handoffNow(p) {
         const ok = await safe(() => R.pasteHandoff({ id: p.id, text: paste.value, agent: owner?.name || 'AI' }), 'Đã lưu bàn giao');
         if (ok) closeModal();
       } }, 'Lưu bàn giao'));
-  } else extra.replaceChildren(h('pre', { class: 'prompt', text: r.prompt }),
-    owner && ['claude-desktop', 'chatgpt', 'codex'].includes(owner.kind) ? h('button', { class: 'small', onclick: () => R.openAiApp(owner.kind) }, `Mở ${kindLabel(owner.kind)}`) : null);
+  } else extra.replaceChildren(copyBox(r.prompt),
+    owner?.app ? h('button', { class: 'small', onclick: () => R.openAiApp(owner.id) }, `Mở ${owner.app}`) : null);
 }
 
 /** Dòng trên thẻ: chat làm tiếp đã gửi vào tài khoản nào, lúc nào, AI đã đọc dự án chưa. */
+/** Ô chữ có nút "Sao chép" một chạm (lời nhắn, lệnh Terminal...). */
+function copyBox(text) {
+  const pre = h('pre', { class: 'prompt', text: text || '' });
+  const btn = h('button', { class: 'small copy-btn', title: 'Sao chép vào bộ nhớ tạm', onclick: async () => {
+    await R.copy(pre.textContent);
+    btn.textContent = '✓ Đã chép';
+    setTimeout(() => (btn.textContent = '📋 Sao chép'), 1500);
+  } }, '📋 Sao chép');
+  return h('div', { class: 'copy-box' }, btn, pre);
+}
+const canPasteTo = (a) => !!a?.app && S.kinds[a.kind]?.bridge !== 'cli';
+
 function resumeLine(p) {
   if (!p.lastResume) return null;
   const a = acc(p.lastResume.accountId);
@@ -416,7 +490,8 @@ function resumeLine(p) {
 
 /** Người dùng tự mở đúng chỗ trong Claude/ChatGPT, rồi NuaXospt dán và gửi vào cuộc trò chuyện đang mở. */
 function resumeSendDialog(p, to, prompt, title) {
-  const app = kindLabel(to.kind);
+  const app = to.app || kindLabel(to.kind);
+  const bridge = hasBridge(to);
   const status = h('p', { class: 'auto-status hidden' });
   openModal(title, [
     h('p', {}, `Dự án "${p.name}" đang thuộc ${to.name}. NuaXospt đã mở ${app}.`),
@@ -426,8 +501,10 @@ function resumeSendDialog(p, to, prompt, title) {
           ? 'Muốn chat thường: ở thanh bên trái bấm "New chat" khi KHÔNG đang ở trong Project nào (bấm logo Claude để về trang chủ trước). Muốn làm trong một Project: mở đúng Project đó rồi bấm chat mới. Kiểm tra đã đăng nhập ' + to.name + '.'
           : 'Bấm chat mới ở đúng chỗ bạn muốn (ngoài hoặc trong đúng Project), kiểm tra đã đăng nhập ' + to.name + '.' })),
       h('div', { class: 'step' }, h('h3', { text: `Bấm "Gửi vào ${app}"` }),
-        h('p', { text: `NuaXospt sẽ dán và gửi vào ô chat đang mở. Chat mới bắt đầu bằng "[NuaXospt] Tiếp tục dự án ${p.name}" nên dễ nhận ra.` }))),
-    h('pre', { class: 'prompt', text: prompt }),
+        h('p', { text: bridge
+          ? `NuaXospt sẽ dán và gửi vào ô chat đang mở. Chat mới bắt đầu bằng "[NuaXospt] Tiếp tục dự án ${p.name}" nên dễ nhận ra.`
+          : `NuaXospt sẽ dán và gửi toàn bộ ngữ cảnh (kèm nội dung các file chữ) vào ô chat đang mở. ${app} sẽ tóm tắt rồi làm tiếp ngay, không cần bạn tải file lên.` }))),
+    copyBox(prompt),
     status,
   ], [
     h('button', { onclick: closeModal }, 'Để tôi tự dán'),
@@ -451,17 +528,17 @@ async function copyResume(p) {
   const prompt = await safe(() => R.resumePrompt({ id: p.id }));
   if (!prompt) return;
   await R.copy(prompt);
-  if (owner && ['claude-desktop', 'chatgpt'].includes(owner.kind) && S.settings.autoPaste) {
-    R.openAiApp(owner.kind);
+  if (canPasteTo(owner) && S.settings.autoPaste) {
+    R.openAiApp(owner.id);
     return resumeSendDialog(p, owner, prompt, 'Làm tiếp dự án');
   }
   openModal('Làm tiếp dự án', [
     h('p', {}, `Đã sao chép lời nhắn. Mở ${owner ? owner.name : 'AI'} và dán vào cuộc trò chuyện mới.`),
-    h('pre', { class: 'prompt', text: prompt }),
+    copyBox(prompt),
     hasBridge(owner) ? null : h('p', { class: 'muted small-text', text: 'Nếu dự án có file, hãy kéo các file trong thư mục files/ vào cuộc trò chuyện.' }),
   ], [
     hasBridge(owner) ? null : h('button', { onclick: () => R.openFiles(p.id) }, 'Mở thư mục file'),
-    owner && ['claude-desktop', 'chatgpt', 'codex'].includes(owner.kind) ? h('button', { onclick: () => R.openAiApp(owner.kind) }, `Mở ${kindLabel(owner.kind)}`) : null,
+    owner?.app ? h('button', { onclick: () => R.openAiApp(owner.id) }, `Mở ${owner.app}`) : null,
     h('button', { class: 'primary', onclick: closeModal }, 'Xong'),
   ].filter(Boolean));
 }
@@ -508,7 +585,7 @@ async function finishMove(p) {
     h('p', {}, r.autoSent
       ? `Dự án đã thuộc ${r.to ? r.to.name : '?'}. NuaXospt đã mở chat mới và gửi lời nhắn "làm tiếp". Hãy chắc là bạn đã đăng nhập đúng tài khoản ${r.to ? r.to.name : ''}. Nếu chat mới nằm nhầm trong một Project của Claude, vào Cài đặt chọn "Để tôi mở đúng chỗ rồi bấm Gửi".`
       : `Dự án đã thuộc ${r.to ? r.to.name : '?'}. Lời nhắn sau đã được sao chép, dán vào cuộc trò chuyện mới${hasBridge(r.to) ? '' : ' và kéo các file trong thư mục vừa mở vào'}:`),
-    h('pre', { class: 'prompt', text: r.prompt }),
+    copyBox(r.prompt),
   ], [h('button', { class: 'primary', onclick: closeModal }, 'Xong')]);
 }
 
@@ -553,7 +630,7 @@ function renderMove(id) {
       prompt,
       h('div', { class: 'row' },
         h('button', { class: 'small', onclick: () => R.copy(prompt.textContent).then(() => toast('Đã sao chép')) }, 'Sao chép lại'),
-        from && ['claude-desktop', 'chatgpt', 'codex'].includes(from.kind) ? h('button', { class: 'small', onclick: () => R.openAiApp(from.kind) }, `Mở ${kindLabel(from.kind)}`) : null),
+        from?.app ? h('button', { class: 'small', onclick: () => R.openAiApp(from.id) }, `Mở ${from.app}`) : null),
     );
     if (!hasBridge(from)) {
       const paste = h('textarea', { placeholder: 'Dán câu trả lời bàn giao của AI vào đây…' });
@@ -570,11 +647,11 @@ function renderMove(id) {
     h('p', { text: sameApp
       ? `Trong ${kindLabel(to.kind)}: đăng xuất "${from.name}" rồi đăng nhập "${to.name}". Cầu nối được cài theo máy nên vẫn giữ nguyên sau khi đổi tài khoản.`
       : `Mở ${to ? kindLabel(to.kind) : 'ứng dụng AI'} và đăng nhập "${to ? to.name : ''}" nếu cần.` }),
-    to && ['claude-desktop', 'chatgpt', 'codex'].includes(to.kind) ? h('button', { class: 'small', onclick: () => R.openAiApp(to.kind) }, `Mở ${kindLabel(to.kind)}`) : null);
+    to?.app ? h('button', { class: 'small', onclick: () => R.openAiApp(to.id) }, `Mở ${to.app}`) : null);
 
   const s3 = h('div', { class: 'step' }, h('h3', { text: 'Hoàn tất và làm tiếp' }),
     h('p', { text: hasBridge(to)
-      ? (to && ['claude-desktop', 'chatgpt'].includes(to.kind) && S.settings.autoPaste && S.settings.accessibility
+      ? (canPasteTo(to) && S.settings.autoPaste && S.settings.accessibility
         ? (S.settings.resumeMode === 'newchat'
           ? 'Sau khi đã đăng nhập tài khoản mới, bấm Hoàn tất: NuaXospt tự mở chat mới (Cmd+N) và gửi lời nhắn "làm tiếp". Lưu ý: nếu Claude đang mở một Project, chat mới sẽ nằm trong Project đó.'
           : 'Bấm Hoàn tất. Sau đó trong Claude, mở đúng chỗ muốn làm tiếp (chat mới ngoài mọi Project, hoặc đúng Project), rồi bấm "Gửi vào Claude" trong NuaXospt.')
@@ -612,7 +689,7 @@ function settingsDialog() {
     h('option', { value: 'ask', text: 'Để tôi mở đúng chỗ trong Claude rồi bấm Gửi (khuyên dùng)' }),
     h('option', { value: 'newchat', text: 'Tự mở chat mới bằng Cmd+N (có thể rơi vào Project Claude đang mở)' }));
   resumeMode.value = st.resumeMode || 'ask';
-  const bridges = ['claude-desktop', 'claude-code', 'codex'].map((k) => {
+  const bridges = Object.keys(S.integrations).map((k) => {
     const s = S.integrations[k];
     return h('div', { class: 'bridge-row' },
       h('div', {}, h('b', { text: kindLabel(k) }), h('div', { class: 'muted small-text', text: s.installed ? `Đã cài · ${s.file}` : 'Chưa cài' })),
@@ -629,6 +706,13 @@ function settingsDialog() {
     h('h3', { text: 'Cầu nối cho AI' }),
     h('p', { class: 'muted small-text', text: 'Cho phép Claude Desktop, Claude Code và Codex tự đọc và ghi bộ nhớ dự án. Sau khi cài, thoát hẳn app AI rồi mở lại. ChatGPT chưa hỗ trợ kiểu cầu nối này, NuaXospt sẽ dùng cách sao chép và dán.' }),
     bridges,
+    h('h3', { text: 'Ứng dụng AI' }),
+    h('p', { class: 'muted small-text', text: 'Thông tin để NuaXospt mở app, mở chat mới và tự gửi lời nhắn. Sửa nếu app của bạn dùng phím tắt khác, hoặc thêm app AI chưa có trong danh sách.' }),
+    h('div', { class: 'links apps-list' }, Object.values(S.kinds).filter((k) => k.id !== 'other').map((k) => h('div', { class: 'bridge-row' },
+      h('div', {}, h('b', { text: k.label }), k.edited ? h('span', { class: 'badge', text: k.builtin ? 'đã sửa' : 'tự thêm' }) : null,
+        h('div', { class: 'muted small-text', text: [k.appName ? `App: ${k.appName}` : k.url ? `Web: ${k.url}` : 'Chưa có app/web', k.bridge === 'none' ? 'tự dán' : 'có cầu nối', k.newChatKey ? `chat mới: ${k.newChatKey}` : ''].filter(Boolean).join(' · ') })),
+      h('button', { class: 'small', onclick: () => appDialog(k.id) }, 'Sửa')))),
+    h('button', { class: 'small', onclick: () => appDialog(null) }, '+ Thêm app AI'),
     h('h3', { text: 'Bàn giao tự động' }),
     h('label', {}, 'Giờ chụp lại hằng ngày ', h('span', { class: 'hint', text: '(không gọi AI, không tốn token; app cần đang chạy)' })), time,
     h('label', {}, 'Tự lưu liên tục khi đã dùng từ (%) ', h('span', { class: 'hint', text: '(Codex: đọc % trên máy; Claude Code: khi báo sắp hết lượt)' })), thr,

@@ -15,6 +15,7 @@ export function claudeDesktopConfigPath() {
 }
 export const claudeCodeConfigPath = () => path.join(userHome(), '.claude.json');
 export const codexConfigPath = () => path.join(userHome(), '.codex', 'config.toml');
+export const cursorConfigPath = () => path.join(userHome(), '.cursor', 'mcp.json');
 
 function backup(file) {
   if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak-nuaxospt`);
@@ -154,11 +155,31 @@ export function codexInstalled() {
   }
 }
 
+// ---------- Cursor (cùng định dạng mcpServers với Claude Desktop) ----------
+
+export function installCursor(launch) {
+  const file = cursorConfigPath();
+  const cfg = readJson(file);
+  cfg.mcpServers = cfg.mcpServers || {};
+  cfg.mcpServers[SERVER_NAME] = jsonEntry(launch);
+  writeJsonSafe(file, cfg);
+  return { file, note: 'Mở lại Cursor, vào Settings > MCP để bật "nuaxospt" nếu chưa bật.' };
+}
+
+export function cursorInstalled() {
+  try {
+    return !!readJson(cursorConfigPath()).mcpServers?.[SERVER_NAME];
+  } catch {
+    return false;
+  }
+}
+
 export function integrationStatus() {
   return {
     'claude-desktop': { installed: claudeDesktopInstalled(), file: claudeDesktopConfigPath() },
     'claude-code': { installed: claudeCodeInstalled(), file: claudeCodeConfigPath() },
     codex: { installed: codexInstalled(), file: codexConfigPath() },
+    cursor: { installed: cursorInstalled(), file: cursorConfigPath() },
   };
 }
 
@@ -166,5 +187,6 @@ export function install(kind, launch) {
   if (kind === 'claude-desktop') return installClaudeDesktop(launch);
   if (kind === 'claude-code') return installClaudeCode(launch);
   if (kind === 'codex') return installCodex(launch);
+  if (kind === 'cursor') return installCursor(launch);
   throw new Error(`Chưa hỗ trợ cài cầu nối cho ${kind}`);
 }
