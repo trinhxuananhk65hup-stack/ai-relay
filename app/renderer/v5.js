@@ -23,65 +23,6 @@ function jobChip(j) {
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => e.preventDefault());
 
-// ---------- 💬 Chat ----------
-async function chatTab(body, p) {
-  const [{ messages, busy }, T] = await Promise.all([R.readChat(p.id), loadTools()]);
-  if (!$('#view').contains(body)) return;
-  const orchTools = T.list.filter((t) => t.capabilities.includes('orchestrate'));
-  const usable = orchTools.filter((t) => t.modes.cli);
-  const cur = p.orchestrator?.toolId && usable.find((t) => t.id === p.orchestrator.toolId) ? p.orchestrator.toolId : usable[0]?.id || '';
-  const sel = h('select', { class: 'small-select', onchange: (e) => safe(() => R.setOrchestrator({ id: p.id, toolId: e.target.value, model: model.value }), 'Đã đổi Điều phối viên').then(() => refresh(true)) },
-    orchTools.map((t) => h('option', { value: t.id, selected: t.id === cur, disabled: !t.modes.cli }, `${t.label}${!t.modes.cli ? ' (chưa cài)' : t.status.state === 'exhausted' ? ' (hết token)' : ''}`)));
-  const model = h('input', { type: 'text', class: 'model-input', value: p.orchestrator?.model || '', placeholder: 'Model (để trống = mặc định)' });
-  model.addEventListener('change', () => safe(() => R.setOrchestrator({ id: p.id, toolId: sel.value, model: model.value }), 'Đã lưu model'));
-  const auto = h('input', { type: 'checkbox', checked: p.autoContinue !== false, onchange: (e) => safe(() => R.setAutoContinue({ id: p.id, on: e.target.checked })) });
-
-  const list = h('div', { class: 'chat-list' });
-  if (!messages.length) {
-    list.append(h('div', { class: 'chat-empty' },
-      h('h3', { text: 'Chat với Điều phối viên của dự án' }),
-      h('p', { class: 'muted small-text', text: 'Bạn chỉ cần nói muốn làm gì. Điều phối viên đọc dự án, tự làm phần code/viết trong thư mục dự án, và giao việc con cho công cụ khác (ví dụ ChatGPT vẽ ảnh) rồi dùng kết quả để làm tiếp.' }),
-      h('div', { class: 'chips' }, ['Tóm tắt hiện trạng dự án và đề xuất bước tiếp theo', 'Lập danh sách công việc cho dự án này', 'Làm thumbnail cho video, dùng ChatGPT vẽ ảnh nền'].map((t) =>
-        h('button', { class: 'small', onclick: () => { input.value = t; input.focus(); } }, t)))));
-  }
-  for (const m of messages) list.append(chatBubble(p, m));
-  if (busy) list.append(h('div', { class: 'bubble assistant typing' }, h('span', { class: 'dots', text: 'Điều phối viên đang làm' })));
-
-  const sw = p.switchSuggestion;
-  const switchBox = sw ? h('div', { class: 'banner' },
-    h('b', { text: `${sw.fromLabel} hết token.` }),
-    sw.to ? ` Đề xuất chuyển Điều phối viên sang ${sw.toLabel}.` : ' Chưa có công cụ điều phối khác dùng được.',
-    h('div', { class: 'row' },
-      sw.to ? h('button', { class: 'small primary', onclick: () => safe(() => R.acceptSwitch({ id: p.id }), `Đang chuyển sang ${sw.toLabel}`).then(() => refresh(true)) }, `Chuyển sang ${sw.toLabel}`) : null,
-      h('button', { class: 'small', onclick: () => safe(() => R.dismissSwitch(p.id)).then(() => refresh(true)) }, 'Bỏ qua'))) : null;
-
-  const input = h('textarea', { class: 'chat-input', placeholder: busy ? 'Điều phối viên đang trả lời…' : 'Nhắn cho Điều phối viên… (Enter để gửi, Shift+Enter xuống dòng)' });
-  const send = async () => {
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-    input.blur();
-    if (await safe(() => R.sendChat({ id: p.id, text }))) refresh(true);
-    else input.value = text;
-  };
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      send();
-    }
-  });
-  fill(body, h('div', { class: 'chat' },
-    h('div', { class: 'chat-head' },
-      h('span', { class: 'muted small-text', text: 'Điều phối viên:' }), sel, model,
-      h('label', { class: 'inline check small-text', title: 'Khi việc con xong, tự báo kết quả để Điều phối viên làm tiếp' }, auto, ' Tự làm tiếp khi việc con xong'),
-      !usable.length ? h('span', { class: 'badge warn', text: 'Chưa có công cụ CLI điều phối — xem Kho công cụ' }) : null),
-    switchBox,
-    list,
-    h('div', { class: 'chat-compose' }, input, h('button', { class: 'primary', disabled: busy, onclick: send }, 'Gửi'))));
-  list.scrollTop = list.scrollHeight;
-  if (!busy && !messages.length) input.focus();
-}
-
 function mdLite(text, p = null) {
   // Hiển thị chữ an toàn: giữ xuống dòng, **đậm**, `mã`, khối ``` ```.
   const wrap = h('div', { class: 'md' });
@@ -325,7 +266,11 @@ async function toolsPage(el) {
         t.status.note ? h('span', { class: 'muted', text: ` · ${t.status.note}` }) : null));
   });
   fill(el, h('div', { class: 'project-page' },
-    h('div', { class: 'pp-head' }, h('h2', { text: '🤖 Kho AI' }), h('button', { class: 'small', onclick: () => toolDialog(null, el) }, '+ Thêm công cụ chạy nền')),
+    h('div', { class: 'pp-head' },
+      h('h2', { text: '🤖 Kho AI' }),
+      h('div', { class: 'row' },
+        h('button', { class: 'primary small', onclick: () => accountDialog() }, '+ Tài khoản AI'),
+        h('button', { class: 'small', onclick: () => toolDialog(null, el) }, '+ Công cụ chạy nền'))),
     aiView(),
     h('details', { style: 'margin-top:14px' },
       h('summary', { class: 'small-text' }, h('b', { text: '⚙️ Cấu hình nâng cao: Công cụ chạy song song (CLI) & API key tuỳ chọn' })),
@@ -467,15 +412,13 @@ async function permsPage(el) {
         h('li', { text: 'API key không bao giờ gửi cho AI, không ghi vào nhật ký hay bản sao lưu.' })))));
 }
 
-// ---------- thanh tiêu đề: Rảnh tay + Sao lưu + Dừng tất cả ----------
+// ---------- thanh tiêu đề: Rảnh tay + Dừng tất cả (khi có việc đang chạy) ----------
 function renderTopStatus() {
   const box = $('#top-status');
   if (!box || !S) return;
   const r = S.running || {};
   const busy = (r.processes || 0) + (r.chats || 0) + (r.jobs || 0);
-  const b = S.backup || {};
   const ap = S.autopilot || {};
-  const old = !b.lastBackupAt || Date.now() - Date.parse(b.lastBackupAt) > 24 * 3600_000;
   fill(box,
     h('button', {
       class: 'small' + (ap.enabled ? ' autopilot-btn' : ''),
@@ -486,14 +429,12 @@ function renderTopStatus() {
         refresh(true);
       },
     }, ap.enabled ? `🤖 Rảnh tay: BẬT${ap.accepted ? ` (${ap.accepted})` : ''}` : '🤖 Rảnh tay: Tắt'),
-    h('button', { class: 'small' + (b.failed || (old && b.targets) ? ' warn-btn' : ''), title: 'Sao lưu', onclick: () => go({ name: 'backup' }) },
-      `☁︎ ${b.lastBackupAt ? ago(b.lastBackupAt) : 'chưa sao lưu'}${b.failed ? ' ⚠️' : ''}`),
-    h('button', { class: 'small stop-btn' + (busy ? ' active' : ''), title: 'Dừng ngay mọi luồng và việc đang chạy', onclick: async () => {
+    busy ? h('button', { class: 'small stop-btn active', title: 'Dừng ngay mọi luồng và việc đang chạy', onclick: async () => {
       if (!confirm('Dừng tất cả việc đang chạy?')) return;
       const x = await safe(() => R.stopAll());
       if (x) toast(`Đã dừng ${x.processes} tiến trình, huỷ ${x.jobs} việc`);
       refresh(true);
-    } }, busy ? `⏹ Dừng tất cả (${busy})` : '⏹ Dừng tất cả'));
+    } }, `⏹ Dừng tất cả (${busy})`) : null);
 }
 
 // ---------- 💬 Luồng song song (bố trí kiểu Claude: danh sách cuộc trò chuyện bên trái, nội dung bên phải) ----------

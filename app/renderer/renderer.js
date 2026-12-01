@@ -162,7 +162,8 @@ function renderSidebar() {
     item('🏠 Tất cả dự án', view.name === 'home', () => go({ name: 'home' }), h('span', { class: 'count', text: String(S.projects.length) })),
     item('🤖 Kho AI', view.name === 'ai', () => go({ name: 'ai' }), h('span', { class: 'count', text: String(S.accounts.length) })),
     item('📚 Rule & Skill', view.name === 'library', () => go({ name: 'library' })),
-    item('☁︎ Sao lưu', view.name === 'backup', () => go({ name: 'backup' }), S.backup?.failed ? h('span', { class: 'count warn-text', text: '!' }) : null),
+    item('☁︎ Sao lưu', view.name === 'backup', () => go({ name: 'backup' }),
+      S.backup?.failed ? h('span', { class: 'count warn-text', text: '⚠️' }) : S.backup?.lastBackupAt ? h('span', { class: 'count', text: ago(S.backup.lastBackupAt) }) : null),
     item('🔐 Quyền', view.name === 'perms', () => go({ name: 'perms' })),
     ...groups.map(([s, ps]) => [
       h('div', { class: 'nav-group', text: label[s] }),
@@ -550,80 +551,34 @@ function accountBlock(a) {
 }
 
 // Cột "Chưa gán tài khoản" (dùng khi chưa có tài khoản hoặc có dự án mồ côi).
-function column(a) {
-  const projects = S.projects.filter((p) => (a ? p.ownerAccountId === a.id : !p.ownerAccountId || !acc(p.ownerAccountId)));
-  const meta = [];
-  if (a) {
-    if (a.aiName) meta.push(h('span', { class: 'badge', title: 'Cách NuaXospt kết nối', text: kindLabel(a.kind) }));
-    if (hasBridge(a)) {
-      const ok = S.integrations[a.kind]?.installed;
-      meta.push(h('span', { class: 'badge ' + (ok ? 'ok' : 'warn'), text: ok ? 'Đã cài cầu nối' : 'Chưa cài cầu nối' }));
-    }
-    if (S.kinds[a.kind]?.bridge === 'mcp' || a.kind === 'claude-code') {
-      meta.push(h('button', {
-        class: 'small ' + (a.nearLimit ? 'primary' : ''),
-        title: a.nearLimit ? 'Bấm để tắt chế độ gần hết gói' : `Bấm khi ${kindLabel(a.kind)} báo đã dùng 95% gói. ${S.kinds[a.kind]?.limitHint || ''}`,
-        onclick: () => toggleNearLimit(a),
-      }, a.nearLimit ? `Đã tới 95% · ${ago(a.nearLimitSince)}` : 'Đã tới 95%?'));
-    }
-    if (a.kind === 'codex' && S.usage?.codex) {
-      const pct = Math.round(S.usage.codex.maxPercent);
-      meta.push(h('span', { class: 'badge ' + (S.usage.codex.nearLimit ? 'warn' : ''), text: `Đã dùng ${pct}%` }));
-    }
-  } else meta.push(h('span', { class: 'badge', text: 'Kéo dự án vào cột tài khoản' }));
-
-  const body = h('div', { class: 'col-body' },
-    projects.length ? projects.map(card) : h('div', { class: 'col-empty', text: a ? 'Thả dự án vào đây để chuyển sang tài khoản này' : 'Không có dự án' }));
-
-  const col = h('section', { class: 'column', 'data-account': a ? a.id : '' },
+function column() {
+  const projects = S.projects.filter((p) => !p.ownerAccountId || !acc(p.ownerAccountId));
+  return h('section', { class: 'column', 'data-account': '' },
     h('div', { class: 'col-head' },
-      h('div', { class: 'col-title' },
-        a ? h('div', { class: 'col-name', title: [a.name, a.note].filter(Boolean).join('\n') },
-          h('h2', { text: a.aiName || kindLabel(a.kind) }),
-          a.email ? h('div', { class: 'col-email', text: a.email }) : null)
-          : h('h2', { text: 'Chưa gán tài khoản' }),
-        a ? h('div', { class: 'row' },
-          a.app ? h('button', { class: 'small', title: `Mở ${a.app}`, onclick: () => R.openAiApp(a.id) }, 'Mở') : null,
-          h('button', { class: 'small', title: 'Sửa tài khoản', onclick: () => accountDialog(a) }, '✎')) : null),
-      h('div', { class: 'col-meta' }, meta)),
-    body);
-
-  if (a) {
-    col.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      col.classList.add('drop');
-    });
-    col.addEventListener('dragleave', () => col.classList.remove('drop'));
-    col.addEventListener('drop', (e) => {
-      e.preventDefault();
-      col.classList.remove('drop');
-      const id = e.dataTransfer.getData('text/nuaxospt-project');
-      const p = S.projects.find((x) => x.id === id);
-      if (p && p.ownerAccountId !== a.id) startMove(p, a);
-    });
-  }
-  return col;
+      h('div', { class: 'col-title' }, h('h2', { text: 'Chưa gán tài khoản' })),
+      h('div', { class: 'col-meta' }, h('span', { class: 'badge', text: 'Kéo dự án vào tài khoản AI' }))),
+    h('div', { class: 'col-body' },
+      projects.length ? projects.map(card) : h('div', { class: 'col-empty', text: 'Không có dự án' })));
 }
 
 function card(p) {
   const pending = p.pendingHandoff;
   const el = h('article', { class: 'card' + (pending ? ' pending' : ''), draggable: 'true' },
-    h('h3', { text: p.name }),
+    h('h3', { text: p.name, class: 'clickable', onclick: () => go({ name: 'project', id: p.id, tab: 'overview' }) }),
     p.goal ? h('p', { class: 'goal', text: p.goal }) : null,
     pending ? h('div', { class: 'pending-note', text: `Đang chuyển sang ${acc(pending.toAccountId)?.name || '?'}${pending.writtenAt ? ' · đã có bàn giao' : ' · chờ bàn giao'}` }) : null,
     h('div', { class: 'meta' },
       h('span', { text: `Bàn giao: ${ago(p.lastHandoffAt)}` }),
       h('span', { text: `${p.files} file` }),
       resumeLine(p),
-      p.links?.length ? h('span', { text: `🔗 ${p.links.length} liên kết`, title: p.links.map((id) => S.projects.find((x) => x.id === id)?.name || id).join(', ') }) : null,
+      p.links?.length ? h('span', { text: `🔗 ${p.links.length} nối` }) : null,
       p.digestNewer ? h('span', { class: 'badge warn', text: 'Có tóm tắt tự động mới' }) : null),
     h('div', { class: 'row' },
       pending
         ? h('button', { class: 'small primary', onclick: () => { moveWatch = p.id; moveKey = ''; refresh(); } }, 'Tiếp tục chuyển')
-        : h('button', { class: 'small', title: 'Nhờ AI đang dùng viết bàn giao', onclick: () => handoffNow(p) }, 'Bàn giao ngay'),
-      h('button', { class: 'small', title: 'Sao chép lời nhắn để AI tiếp tục dự án', onclick: () => copyResume(p) }, 'Làm tiếp'),
-      h('button', { class: 'small', onclick: () => detailDialog(p) }, 'Chi tiết'),
-      h('button', { class: 'small danger', title: 'Xoá dự án (chuyển vào Thùng rác)', onclick: () => deleteProjectConfirm(p) }, 'Xoá')));
+        : h('button', { class: 'small', title: 'Nhờ AI đang dùng viết bàn giao', onclick: () => handoffNow(p) }, 'Bàn giao'),
+      h('button', { class: 'small', title: 'Mở app AI và gửi lời nhắn làm tiếp', onclick: () => copyResume(p) }, 'Làm tiếp'),
+      h('button', { class: 'small', onclick: () => go({ name: 'project', id: p.id, tab: 'overview' }) }, 'Mở')));
   el.addEventListener('dragstart', (e) => {
     e.dataTransfer.setData('text/nuaxospt-project', p.id);
     el.classList.add('dragging');
@@ -795,9 +750,6 @@ function projectDialog(p = null) {
     const cat = { 'video-short': 'video', 'video-youtube': 'video', 'app-web': 'code' }[template.value];
     if (cat) category.value = cat;
   });
-  const others = S.projects.filter((x) => !p || x.id !== p.id);
-  const linkBox = h('div', { class: 'links' }, others.map((x) => h('label', { class: 'inline check' },
-    h('input', { type: 'checkbox', value: x.id, checked: !!p?.links?.includes(x.id) }), ' ', x.name)));
   const owner = h('select', {}, h('option', { value: '' }, '(chưa gán)'),
     S.accounts.map((a) => h('option', { value: a.id, selected: p ? p.ownerAccountId === a.id : false }, a.name)));
   openModal(p ? 'Sửa dự án' : 'Dự án mới', [
@@ -807,13 +759,12 @@ function projectDialog(p = null) {
     h('div', { class: 'two-col' },
       h('div', {}, h('label', {}, 'Loại dự án'), category),
       h('div', {}, h('label', {}, 'Hạn chót ', h('span', { class: 'hint', text: '(không bắt buộc)' })), deadline)),
-    h('label', {}, 'Thư mục chính trên máy ', h('span', { class: 'hint', text: p ? '(thêm thư mục phụ ở tab "Thư mục & file")' : '(thêm thư mục phụ sau ở tab "Thư mục & file")' })),
+    h('label', {}, 'Thư mục chính trên máy ', h('span', { class: 'hint', text: '(thêm thư mục phụ ở tab "📁 Thư mục & tài nguyên")' })),
     h('div', { class: 'inline' }, workdir, h('button', { onclick: async () => {
       const d = await safe(() => R.pickFolder());
       if (d) workdir.value = d;
     } }, 'Chọn…')),
     p ? null : [h('label', {}, 'Tài khoản đang làm'), owner],
-    others.length ? [h('label', {}, 'Liên kết với dự án ', h('span', { class: 'hint', text: '(AI của dự án này sẽ đọc được tóm tắt các dự án được chọn)' })), linkBox] : null,
   ], [
     p ? h('button', { class: 'danger', onclick: () => deleteProjectConfirm(p) }, 'Xoá dự án') : null,
     h('button', { onclick: closeModal }, 'Huỷ'),
@@ -821,44 +772,11 @@ function projectDialog(p = null) {
       const data = { name: name.value, goal: goal.value, workdir: workdir.value.trim() || null, category: category.value, deadline: deadline.value || null };
       const r = await safe(() => (p ? R.updateProject({ id: p.id, patch: data }) : R.createProject({ ...data, ownerAccountId: owner.value || null, template: template.value })), p ? 'Đã lưu' : 'Đã tạo dự án');
       if (!r) return;
-      const ids = [...linkBox.querySelectorAll('input:checked')].map((i) => i.value);
-      if (others.length) await safe(() => R.setLinks({ id: r.id, ids }));
-      if (!p) view = { name: 'project', id: r.id, tab: 'threads', thread: 'new' };
+      if (!p) view = { name: 'project', id: r.id, tab: 'overview' };
       closeModal();
     } }, p ? 'Lưu' : 'Tạo dự án'),
   ]);
   name.focus();
-}
-
-async function detailDialog(p) {
-  const docs = await safe(() => R.readDocs(p.id));
-  if (!docs) return;
-  const view = h('div', { class: 'doc' });
-  const tabsDef = [['state', 'Bàn giao (STATE)'], ['project', 'Dự án (PROJECT)'], ['decisions', 'Quyết định'], ['log', 'Nhật ký'], ['autoDigest', 'Tóm tắt tự động']];
-  const tabs = h('div', { class: 'tabs' });
-  const show = (key) => {
-    view.textContent = docs[key] || '(trống)';
-    for (const b of tabs.children) b.classList.toggle('active', b.dataset.k === key);
-  };
-  for (const [k, label] of tabsDef) {
-    const b = h('button', { class: 'small', onclick: () => show(k) }, label);
-    b.dataset.k = k;
-    tabs.append(b);
-  }
-  show('state');
-  const owner = acc(p.ownerAccountId);
-  openModal(p.name, [
-    h('p', { class: 'muted small-text' }, `Đang ở: ${owner ? owner.name : 'chưa gán'} · Bàn giao gần nhất: ${ago(p.lastHandoffAt)} · Thư mục: ${p.dir}`),
-    p.links?.length ? h('p', { class: 'small-text' }, `Liên kết với: ${p.links.map((id) => S.projects.find((x) => x.id === id)?.name || id).join(', ')}`) : null,
-    tabs, view,
-  ], [
-    h('button', { onclick: () => projectDialog(p) }, 'Sửa'),
-    h('button', { onclick: () => safe(() => R.addFiles(p.id)).then((n) => n && toast(`Đã thêm ${n} file`)) }, 'Thêm file'),
-    p.workdir ? h('button', { title: 'Dựng từ lịch sử Claude Code/Codex trên máy, không tốn token', onclick: () => safe(() => R.autoDigest(p.id), 'Đã dựng tóm tắt tự động').then(closeModal) }, 'Tóm tắt từ lịch sử') : null,
-    h('button', { onclick: () => R.openDoc({ id: p.id, doc: 'project' }) }, 'Sửa PROJECT.md'),
-    h('button', { onclick: () => R.openFolder(p.id) }, 'Mở thư mục'),
-    h('button', { class: 'danger', onclick: () => deleteProjectConfirm(p) }, 'Xoá'),
-  ]);
 }
 
 const METHOD_TEXT = {
@@ -1206,7 +1124,7 @@ function settingsDialog() {
     h('h3', { text: 'Tự động gửi lời nhắn' }),
     h('label', { class: 'inline check' }, autoPaste, ' Tự dán và gửi lời nhắn vào Claude Desktop / ChatGPT'),
     h('p', { class: 'muted small-text' }, `Quyền Trợ năng: ${st.accessibility ? '✓ đã cấp' : 'chưa cấp'}. `,
-      h('button', { class: 'link', onclick: () => R.openAccessibility() }, st.accessibility ? 'Mở cài đặt' : 'Cấp quyền'),
+      h('button', { class: 'link', onclick: () => { closeModal(); go({ name: 'perms' }); } }, 'Quản lý ở trang 🔐 Quyền'),
       ' · ',
       h('button', { class: 'link', onclick: () => safe(() => R.testPaste()).then((r) => r && toast(r.ok ? 'Đã thử dán vào Claude (không gửi)' : `Chưa được: ${r.error || ''}`, !r.ok)) }, 'Thử dán vào Claude')),
     h('label', {}, 'Sau khi chuyển, chat làm tiếp mở ở đâu'), resumeMode,
@@ -1229,7 +1147,6 @@ function settingsDialog() {
 
 $('#btn-new-project').addEventListener('click', () => projectDialog());
 $('#btn-import')?.addEventListener('click', () => importDialog());
-$('#btn-new-account').addEventListener('click', () => accountDialog());
 $('#btn-settings').addEventListener('click', () => settingsDialog());
 
 refresh();
