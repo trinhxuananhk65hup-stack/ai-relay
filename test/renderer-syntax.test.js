@@ -29,4 +29,13 @@ test('kiểm tra cú pháp toàn bộ giao diện (v5.js + renderer.js nạp chu
   for (const rel of filesToCheck) {
     execFileSync(process.execPath, ['--check', path.join(root, rel)]);
   }
+
+  // Kiểm tra cú pháp các script .command trên macOS (chặn lỗi hỏng đầu dòng #!/bin/bash)
+  for (const sh of ['chay-thu.command', 'donggoi.command', 'scripts/node-env.sh']) {
+    const content = fs.readFileSync(path.join(root, sh), 'utf8');
+    if (sh.endsWith('.command')) {
+      assert.ok(content.startsWith('#!/bin/bash\n'), `${sh} phải bắt đầu bằng #!/bin/bash`);
+    }
+    execFileSync('/bin/bash', ['-n', path.join(root, sh)]);
+  }
 });
