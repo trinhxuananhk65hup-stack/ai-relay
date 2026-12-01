@@ -277,15 +277,21 @@ async function backupPage(el) {
 }
 
 // ---------- 🔐 Quyền hệ thống & Tự bấm Allow ----------
-async function permsPage(el) {
-  const st = await safe(() => R.permissions());
+async function permsPage(el, force = false) {
+  const st = await safe(() => R.permissions({ force }));
   if (!st || view.name !== 'perms') return;
   const row = (key, title, why, ok, extra = null) => h('div', { class: 'bridge-row' },
     h('div', {}, h('b', { text: `${ok === true ? '✅' : ok === false ? '⛔️' : '❔'} ${title}` }), h('div', { class: 'muted small-text', text: why })),
-    h('div', { class: 'row' }, extra, h('button', { class: 'small' + (ok ? '' : ' primary'), onclick: () => R.openPermission(key) }, ok ? 'Mở cài đặt' : 'Cấp quyền')));
+    h('div', { class: 'row' }, extra, h('button', { class: 'small' + (ok ? '' : ' primary'), onclick: async () => {
+      await safe(() => R.openPermission(key));
+      setTimeout(() => { if (view.name === 'perms') permsPage(el, true); }, 800);
+    } }, ok ? 'Mở cài đặt' : 'Cấp quyền')));
   const autoBtn = h('button', { class: 'small', onclick: async () => {
     const r = await safe(() => R.testAutomation());
-    if (r) toast(r.ok ? 'Tự động hoá hoạt động tốt' : `Chưa được: ${r.error || ''}`, !r.ok);
+    if (r) {
+      toast(r.ok ? 'Tự động hoá hoạt động tốt' : `Chưa được: ${r.error || ''}`, !r.ok);
+      permsPage(el, false);
+    }
   } }, 'Thử');
   const ap = S.autopilot || {};
   const apOn = h('input', {
@@ -296,13 +302,24 @@ async function permsPage(el) {
   const apAppList = h('input', { type: 'text', value: (ap.apps || ['Claude', 'Antigravity', 'Cursor']).join(', '), placeholder: 'Claude, Antigravity, Cursor' });
   apAppList.addEventListener('change', () => safe(() => R.setAutopilot({ apps: apAppList.value }), 'Đã lưu danh sách app'));
 
+  const needHint = !st.accessibility || !st.fullDisk;
   fill(el, h('div', { class: 'project-page' },
-    h('div', { class: 'pp-head' }, h('h2', { text: '🔐 Quyền hệ thống' }), h('button', { class: 'small', onclick: () => permsPage(el) }, '↻ Kiểm tra lại')),
+    h('div', { class: 'pp-head' },
+      h('h2', { text: '🔐 Quyền hệ thống' }),
+      h('div', { class: 'row' },
+        h('button', { class: 'small', onclick: () => permsPage(el, true) }, '↻ Kiểm tra lại'),
+        h('button', { class: 'small', onclick: () => R.relaunchApp() }, '🔄 Khởi động lại app'))),
     h('p', { class: 'muted small-text', text: 'Các quyền dưới đây giúp NuaXospt đọc thư mục dự án, tự dán ngữ cảnh sang app AI khi bàn giao và tự nhận file tải về.' }),
     h('section', { class: 'panel' },
       row('accessibility', 'Trợ năng (Accessibility)', 'Cho phép NuaXospt tự dán và gửi lời nhắn bàn giao sang cửa sổ app AI.', st.accessibility),
       row('automation', 'Tự động hoá (Apple Events)', 'Điều khiển System Events / Finder mở đúng app và cửa sổ khi bạn bấm Làm tiếp.', st.automation, autoBtn),
       row('fullDisk', 'Truy cập ổ đĩa (tuỳ chọn)', 'Quét nhanh các file vừa tải trong Downloads hoặc ổ ngoài.', st.fullDisk)),
+    needHint ? h('section', { class: 'panel' },
+      h('h3', { text: '💡 Đã bật công tắc trên macOS nhưng vẫn báo ⛔️?' }),
+      h('ol', { class: 'small-text' },
+        h('li', { text: 'Khi cài đè bản mới (hoặc chuyển từ bản chạy thử sang bản /Applications), macOS vẫn giữ chữ ký của bản cũ trong danh sách.' }),
+        h('li', { text: 'Trong Cài đặt hệ thống (Trợ năng / Truy cập toàn bộ ổ đĩa): chọn dòng "NuaXospt" → bấm dấu trừ (−) ở dưới để xoá dòng cũ → bấm dấu cộng (+) chọn lại /Applications/NuaXospt.app.' }),
+        h('li', { text: 'Bấm "🔄 Khởi động lại app" ở góc trên để macOS áp dụng quyền mới ngay.' }))) : null,
     h('section', { class: 'panel' + (ap.enabled ? ' autopilot-on' : '') },
       h('div', { class: 'ms-head' },
         h('h3', { text: '🤖 Rảnh tay: Tự bấm Allow / Accept trên app AI (tuỳ chọn)' }),

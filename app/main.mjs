@@ -626,7 +626,17 @@ const PERM_URLS = {
   screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
   automation: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Automation',
 };
-function permissionStatus() {
+let cachedAutomation = { ok: null, at: 0 };
+function testAutomation() {
+  return new Promise((resolve) => {
+    execFile('osascript', ['-e', 'tell application "System Events" to get name of first process'], { timeout: 8000 }, (err) => {
+      const ok = !err;
+      cachedAutomation = { ok, at: Date.now() };
+      resolve({ ok, error: err ? String(err.message).slice(0, 300) : null });
+    });
+  });
+}
+async function permissionStatus({ force = false } = {}) {
   const home = os.homedir();
   let fullDisk = false;
   try {
@@ -637,12 +647,19 @@ function permissionStatus() {
   try {
     screen = systemPreferences.getMediaAccessStatus('screen');
   } catch { /* bỏ qua */ }
-  return { accessibility: accessibilityOk(false), fullDisk, screen: screen === 'granted', automation: null, platform: process.platform };
-}
-function testAutomation() {
-  return new Promise((resolve) => {
-    execFile('osascript', ['-e', 'tell application "System Events" to get name of first process'], { timeout: 10000 }, (err) => resolve({ ok: !err, error: err ? String(err.message).slice(0, 300) : null }));
-  });
+  let automationOk = cachedAutomation.ok;
+  if (process.platform === 'darwin' && (force || automationOk === null || Date.now() - cachedAutomation.at > 15_000)) {
+    const r = await testAutomation();
+    automationOk = r.ok;
+  }
+  return {
+    accessibility: accessibilityOk(false),
+    fullDisk,
+    screen: screen === 'granted',
+    automation: automationOk,
+    appPath: app.getPath('exe'),
+    platform: process.platform,
+  };
 }
 
 /** Chỉ cho xem/mở file nằm trong thư mục tài nguyên hoặc thư mục của dự án. */
@@ -885,12 +902,28 @@ const handlers = {
     return val;
   },
   // ---------- quyền & dừng ----------
-  permissions: () => permissionStatus(),
-  openPermission: (kind) => {
+  permissions: (arg) => permissionStatus({ force: !!arg?.force }),
+  openPermission: async (kind) => {
     if (kind === 'accessibility') accessibilityOk(true);
+    if (kind === 'automation') {
+      const r = await testAutomation();
+      if (r.ok) {
+        changed();
+        return true;
+      }
+    }
     return shell.openExternal(PERM_URLS[kind] || PERM_URLS.accessibility);
   },
-  testAutomation: () => testAutomation(),
+  testAutomation: async () => {
+    const r = await testAutomation();
+    changed();
+    return r;
+  },
+  relaunchApp: () => {
+    app.relaunch();
+    app.exit(0);
+    return true;
+  },
   stopAll: () => stopAll(),
   // ---------- việc con & tài nguyên ----------
   listJobs: (id) => jobs.listJobs(id),
@@ -1254,6 +1287,9 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+  win.on('focus', () => {
+    if (winAlive() && !win.webContents.isDestroyed()) win.webContents.send('relay:changed');
   });
   win.on('closed', () => {
     win = null;

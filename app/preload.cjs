@@ -9,7 +9,7 @@ const names = [
   'markSeen', 'listTasks', 'addTask', 'setTaskDone', 'editTask', 'removeTask', 'addMilestone', 'folderReport', 'addFolder', 'removeFolder',
   'setPrimaryFolder', 'openProjectFolder', 'revealFile', 'replaceFolder',
   'listTools', 'toolMeta', 'saveTool', 'removeTool', 'setToolEnabled', 'setToolStatus', 'setToolOrder', 'setApiKey',
-  'permissions', 'openPermission', 'testAutomation', 'stopAll',
+  'permissions', 'openPermission', 'testAutomation', 'relaunchApp', 'stopAll',
   'listJobs', 'createJob', 'approveJob', 'cancelJob', 'retryJob', 'submitJobText', 'submitJobFiles', 'copyJobPrompt',
   'listAssets', 'assetPreview', 'revealPath', 'openPath',
   'listTemplates', 'fileDiff', 'revertCheckpoint',

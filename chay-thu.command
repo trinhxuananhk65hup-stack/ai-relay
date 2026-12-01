@@ -40,13 +40,13 @@ sleep 0.4
 rm -rf "$DEV_APP" && mkdir -p "$DEV_ROOT"
 ditto "$ELEC_APP" "$DEV_APP"
 
-# Đổi thực thi chính và cấu hình Info.plist chuẩn như bản đóng gói
+# Đổi thực thi chính và cấu hình Info.plist riêng (.dev) để không đè quyền TCC của bản /Applications/NuaXospt.app
 mv "$DEV_APP/Contents/MacOS/Electron" "$DEV_APP/Contents/MacOS/NuaXospt"
 PLIST="$DEV_APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable NuaXospt" "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :CFBundleName NuaXospt" "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName NuaXospt" "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.nuaxospt" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName NuaXospt Dev" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName NuaXospt (Chạy thử)" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.nuaxospt.dev" "$PLIST"
 /usr/libexec/PlistBuddy -c "Add :NSAppleEventsUsageDescription string 'NuaXospt cần điều khiển Claude/ChatGPT để tự dán và gửi lời nhắn bàn giao.'" "$PLIST" 2>/dev/null || \
 /usr/libexec/PlistBuddy -c "Set :NSAppleEventsUsageDescription 'NuaXospt cần điều khiển Claude/ChatGPT để tự dán và gửi lời nhắn bàn giao.'" "$PLIST"
 
