@@ -204,17 +204,21 @@ export function buildSendScript(prof) {
   return [`tell application "${prof.appName}" to activate`, 'delay 0.3', 'tell application "System Events"', `  tell process "${prof.appName}"`, `    ${k}`, '  end tell', 'end tell'].join('\n');
 }
 
-const squash = (t) => String(t || '').replace(/\s+/g, '');
+// Chuẩn hoá chỉ giữ chữ cái & chữ số để khi trình soạn thảo rich-text (Claude ProseMirror, ChatGPT, Notion…)
+// tự đổi `code`, **đậm**, dấu gạch đầu dòng "- " -> "• " hoặc ngoặc kép thẳng -> cong thì vẫn nhận diện chuẩn 100%.
+const normProbe = (t) => String(t || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 /**
  * So nội dung sao chép từ ô chat với lời nhắn:
  * 'ok' = đúng chỗ; 'empty' = không chép được gì (ô chat trống, hoặc app biến đoạn dán thành tệp đính kèm); 'wrong' = chữ khác (con trỏ không ở ô chat).
  */
 export function classifyProbe(copied, expected) {
-  if (copied == null || copied === PROBE || !squash(copied)) return 'empty';
-  const c = squash(copied);
-  const head = squash(expected).slice(0, 200);
-  const tail = squash(expected).slice(-120);
+  if (copied == null || copied === PROBE || !normProbe(copied)) return 'empty';
+  const c = normProbe(copied);
+  const e = normProbe(expected);
+  if (!e) return 'ok';
+  const head = e.slice(0, 140);
+  const tail = e.slice(-90);
   return c.includes(head) && c.includes(tail) ? 'ok' : 'wrong';
 }
 

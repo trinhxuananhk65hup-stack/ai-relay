@@ -141,6 +141,10 @@ test('kiểm tra chữ đã vào ô chat trước khi gửi', () => {
   assert.equal(auto.classifyProbe('NUAXOSPT-KIEM-TRA-O-CHAT', prompt), 'empty');
   assert.equal(auto.classifyProbe('', prompt), 'empty');
   assert.equal(auto.classifyProbe('Vì tôi không đọc/ghi trực tiếp file trên Mac...', prompt), 'wrong');
+  // Claude Desktop ProseMirror tự biến `import_session` thành inline code (mất dấu `) và "- " thành "• "
+  const mdPrompt = 'Hãy gọi `import_session` cho dự án "nuax":\n- goal: mục tiêu\n- extracted_files: bản chốt cuối cùng.';
+  const proseMirrorCopied = 'Hãy gọi import_session cho dự án “nuax”:\n• goal: mục tiêu\n• extracted_files: bản chốt cuối cùng.';
+  assert.equal(auto.classifyProbe(proseMirrorCopied, mdPrompt), 'ok');
   const sc = auto.buildPasteScript(store.getAppProfile('gemini'), { probe: true, axFocus: true });
   assert.match(sc, /set the clipboard to "NUAXOSPT-KIEM-TRA-O-CHAT"/);
   assert.match(sc, /keystroke "a" using command down/);
