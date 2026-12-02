@@ -27,13 +27,21 @@ test('nhập từ chat AI có cấu trúc (MCP): tạo dự án mới + tự t�
   assert.equal(tasks.listTasks(p.id).total, 2);
   assert.match(store.readProjectDocs(p.id).decisions, /Giọng đọc ấm/);
 
-  // Nhập tiếp vào dự án đang có
+  // Nhập tiếp vào dự án đang có: luôn giữ nguyên Thư mục chính của dự án đó làm nơi chứa file rút trích
+  const mainDir = fs.mkdtempSync(path.join(root, 'main-proj-'));
+  const otherDir = fs.mkdtempSync(path.join(root, 'other-dir-'));
+  store.updateProject(p.id, { workdir: mainDir });
   const updated = importer.importStructured({
     targetProject: p.id,
+    workdir: otherDir,
     done: ['Đã xong kịch bản tập 1'],
+    extractedFiles: [{ path: 'kich-ban/tap-1.md', content: 'Nội dung tập 1 chốt' }],
     agent: 'Antigravity',
   });
   assert.equal(updated.id, p.id);
+  assert.equal(updated.workdir, path.resolve(mainDir), 'giữ nguyên thư mục chính của dự án đã có');
+  assert.ok(fs.existsSync(path.join(mainDir, 'kich-ban', 'tap-1.md')));
+  assert.ok(!fs.existsSync(path.join(otherDir, 'kich-ban', 'tap-1.md')));
   assert.match(store.readProjectDocs(p.id).state, /Đã xong kịch bản tập 1/);
 });
 

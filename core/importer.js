@@ -394,15 +394,21 @@ export function scanRecentDownloads({ downloadsDir = path.join(userHome(), 'Down
     .map(({ mtimeMs, rev, ...rest }) => rest);
 }
 
+export function primaryFolderOf(p) {
+  if (!p) return null;
+  return p.workdir || p.folders?.find((f) => f.primary)?.path || p.folders?.[0]?.path || null;
+}
+
 /** Lời nhắn gửi cho AI đang mở cuộc trò chuyện: tự gọi MCP nếu có, hoặc tự động xuất bản bàn giao chuẩn ngay nếu chat không có MCP (Project/Cowork đám mây, Web…). */
 export function importChatPrompt({ mode = 'mcp', targetProject = null, newName = '', workdir = '' } = {}) {
+  const effectiveWorkdir = primaryFolderOf(targetProject) || workdir || '';
   const targetNote = targetProject
-    ? `nhập vào dự án đang có "${targetProject.name}" (id: "${targetProject.id}")`
+    ? `nhập vào dự án đang có "${targetProject.name}" (id: "${targetProject.id}"${effectiveWorkdir ? `, thư mục chính: "${effectiveWorkdir}"` : ''})`
     : `tạo một dự án mới${newName ? ` tên "${newName}"` : ' (tự đặt tên ngắn gọn theo nội dung)'}`;
   const pasteFormatBlock = [
-    HANDOFF_TEMPLATE.replace('<tên dự án>', newName || '<tên dự án ngắn gọn>'),
+    HANDOFF_TEMPLATE.replace('<tên dự án>', targetProject?.name || newName || '<tên dự án ngắn gọn>'),
     '## Thư mục làm việc',
-    workdir || '(đường dẫn trên máy nếu có, không thì để trống)',
+    effectiveWorkdir || '(đường dẫn trên máy nếu có, không thì để trống)',
     '## File chốt cần tải tay từ bản online',
     '(chỉ liệt kê tên các ảnh, video, âm thanh hoặc gói .zip QUAN TRỌNG & MỚI NHẤT cần giữ lại)',
     '',
@@ -422,7 +428,7 @@ export function importChatPrompt({ mode = 'mcp', targetProject = null, newName =
       'CÁCH THỰC HIỆN (tự động chọn 1 trong 2, KHÔNG hỏi lại tôi):',
       '1) NẾU phiên chat này ĐANG CÓ công cụ MCP `nuaxospt` (`import_session`): hãy gọi ngay `import_session` với:',
       targetProject ? `   - target_project: "${targetProject.id}"` : `   - name: ${newName ? `"${newName}"` : '"<tên dự án ngắn gọn>"'}`,
-      workdir ? `   - workdir: "${workdir}"` : '   - goal, workdir (nếu biết), done, inProgress, nextSteps, decisions, triedFailed, extracted_files (chỉ bản mới nhất).',
+      effectiveWorkdir ? `   - workdir: "${effectiveWorkdir}"` : '   - goal, workdir (nếu biết), done, inProgress, nextSteps, decisions, triedFailed, extracted_files (chỉ bản mới nhất).',
       '2) NẾU phiên chat này CHƯA KẾT NỐI `nuaxospt` (ví dụ đang mở trong Project / Cowork đám mây, bản Web online, hoặc chưa bật MCP): ĐỪNG báo lỗi và ĐỪNG hỏi lại — hãy XUẤT LUÔN NGAY LẬP TỨC nội dung dự án theo đúng mẫu chuẩn dưới đây để tôi dán vào NuaXospt:',
       '',
       pasteFormatBlock,
@@ -494,16 +500,18 @@ export function importStructured({
   let p;
   if (targetProject) {
     p = requireProject(targetProject);
+    const existingDir = primaryFolderOf(p);
     const patch = {};
     if (goal && !p.goal) patch.goal = goal;
-    if (workdir && !p.workdir) patch.workdir = workdir;
+    if (existingDir && !p.workdir) patch.workdir = existingDir;
+    else if (!existingDir && workdir) patch.workdir = workdir;
     if (Object.keys(patch).length) p = updateProject(p.id, patch);
+    p = ensureProjectWorkdir(p.id, { preferredWorkdir: existingDir ? null : (workdir || null), parentDir, autoCreate: needFolder });
   } else {
     const title = String(name || '').trim() || `Dự án nhập ${new Date().toLocaleDateString('vi-VN')}`;
     p = createProject({ name: title, goal, workdir: workdir || null, category, ownerAccountId });
+    p = ensureProjectWorkdir(p.id, { preferredWorkdir: workdir || null, parentDir, autoCreate: needFolder });
   }
-
-  p = ensureProjectWorkdir(p.id, { preferredWorkdir: workdir || null, parentDir, autoCreate: needFolder });
 
   const { written } = writeExtractedFiles(p.id, allExtracted, { autoCreateWorkdir: needFolder, parentDir });
   const { imported } = ingestExternalFiles(p.id, externalPaths, { autoCreateWorkdir: needFolder, parentDir });
@@ -572,12 +580,14 @@ export function importFromMarkdown({
   let p;
   if (targetProject) {
     p = requireProject(targetProject);
-    if (explicitWorkdir && !p.workdir) p = updateProject(p.id, { workdir: explicitWorkdir });
+    const existingDir = primaryFolderOf(p);
+    if (existingDir && !p.workdir) p = updateProject(p.id, { workdir: existingDir });
+    else if (!existingDir && explicitWorkdir) p = updateProject(p.id, { workdir: explicitWorkdir });
+    p = ensureProjectWorkdir(p.id, { preferredWorkdir: existingDir ? null : explicitWorkdir, parentDir, autoCreate: needFolder });
   } else {
     p = createProject({ name: parsedName, goal, workdir: explicitWorkdir, category, ownerAccountId });
+    p = ensureProjectWorkdir(p.id, { preferredWorkdir: explicitWorkdir, parentDir, autoCreate: needFolder });
   }
-
-  p = ensureProjectWorkdir(p.id, { preferredWorkdir: explicitWorkdir, parentDir, autoCreate: needFolder });
 
   const { written } = writeExtractedFiles(p.id, extracted, { autoCreateWorkdir: needFolder, parentDir });
   const { imported } = ingestExternalFiles(p.id, externalPaths, { autoCreateWorkdir: needFolder, parentDir });

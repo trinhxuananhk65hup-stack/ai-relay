@@ -765,11 +765,28 @@ async function importDialog(defaultTargetProjectId = null) {
     type: 'text',
     placeholder: `Để trống = tự tạo thư mục mới trong ${wsRoot}/<tên-dự-án>`,
   });
-  const folderRow = h('div', { style: 'margin-top:8px' },
-    h('label', {}, 'Thư mục dự án trên máy ', h('span', { class: 'hint', text: '(nơi chứa các file bản mới nhất rút trích về)' })),
-    h('div', { class: 'inline' },
-      workdirInp,
-      h('button', { type: 'button', class: 'small', onclick: async () => { const d = await safe(() => R.pickFolder()); if (d) workdirInp.value = d; } }, '📁 Chọn thư mục…')));
+  const folderRow = h('div', { style: 'margin-top:8px' });
+  const primaryDirOf = (proj) => proj?.workdir || proj?.folders?.find((f) => f.primary)?.path || proj?.folders?.[0]?.path || '';
+  const updateFolderRow = () => {
+    const existingProj = targetSel.value ? S.projects.find((p) => p.id === targetSel.value) : null;
+    const lockedDir = existingProj ? primaryDirOf(existingProj) : '';
+    folderRow.classList.toggle('hidden', picked === 'folder');
+    if (existingProj && lockedDir) {
+      workdirInp.value = '';
+      fill(folderRow,
+        h('label', {}, 'Thư mục dự án trên máy ', h('span', { class: 'hint', text: `(dùng luôn thư mục chính của dự án "${existingProj.name}")` })),
+        h('input', { type: 'text', value: lockedDir, readonly: true, style: 'background:var(--bg-soft,#f3f2ee);color:var(--muted,#555)' }));
+    } else {
+      workdirInp.placeholder = existingProj
+        ? `Dự án "${existingProj.name}" chưa gắn thư mục chính — chọn thư mục hoặc để trống để tự tạo tại ${wsRoot}/${existingProj.id}`
+        : `Để trống = tự tạo thư mục mới trong ${wsRoot}/<tên-dự-án>`;
+      fill(folderRow,
+        h('label', {}, 'Thư mục dự án trên máy ', h('span', { class: 'hint', text: '(nơi chứa các file bản mới nhất rút trích về)' })),
+        h('div', { class: 'inline' },
+          workdirInp,
+          h('button', { type: 'button', class: 'small', onclick: async () => { const d = await safe(() => R.pickFolder()); if (d) workdirInp.value = d; } }, '📁 Chọn thư mục…')));
+    }
+  };
 
   const contentBox = h('div', { class: 'tab-body', style: 'margin-top:10px' });
 
@@ -860,13 +877,13 @@ async function importDialog(defaultTargetProjectId = null) {
               go({ name: 'project', id: p.id, tab: 'overview' });
             }
           },
-        }, '✓ Tạo dự án & Ghép các file đã chọn')));
+        }, targetSel.value ? '✓ Ghép vào dự án & Thư mục chính' : '✓ Tạo dự án & Ghép các file đã chọn')));
   };
 
   const renderBody = async () => {
     const isExisting = !!targetSel.value;
     nameWrap.classList.toggle('hidden', isExisting);
-    folderRow.classList.toggle('hidden', picked === 'folder');
+    updateFolderRow();
     sourceSel.value = picked;
 
     const targetProjectId = targetSel.value || null;

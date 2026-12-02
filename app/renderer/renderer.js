@@ -587,8 +587,8 @@ const aiSuggestions = () => Object.values(S.kinds).filter((k) => k.id !== 'other
 
 function accountDialog(a = null) {
   const emails = [...new Set(S.accounts.map((x) => x.email).filter(Boolean))];
-  const email = h('input', { type: 'text', value: a ? a.email || '' : '', placeholder: 'Ví dụ: umibiovietnam@gmail.com', list: 'nx-emails' });
-  const aiName = h('input', { type: 'text', value: a?.aiName || '', placeholder: 'Ví dụ: Claude Ultra, ChatGPT Plus, Gemini…', list: 'nx-ai-names' });
+  const email = h('input', { type: 'text', value: a ? a.email || '' : '', placeholder: 'Nhập email đăng nhập…', list: 'nx-emails' });
+  const aiName = h('input', { type: 'text', value: a?.aiName || '', placeholder: 'Nhập tên gợi nhớ…', list: 'nx-ai-names' });
   const kind = h('select', {},
     h('optgroup', { label: 'Có cầu nối (AI tự đọc/ghi bộ nhớ dự án)' }, Object.values(S.kinds).filter((k) => k.bridge !== 'none').map((v) => h('option', { value: v.id, selected: a?.kind === v.id }, v.label))),
     h('optgroup', { label: 'Tự dán và gửi' }, Object.values(S.kinds).filter((k) => k.bridge === 'none').map((v) => h('option', { value: v.id, selected: a?.kind === v.id }, v.label))));
@@ -603,7 +603,7 @@ function accountDialog(a = null) {
     h('datalist', { id: 'nx-emails' }, emails.map((e) => h('option', { value: e }))),
     h('datalist', { id: 'nx-ai-names' }, aiSuggestions().map((e) => h('option', { value: e }))),
   ];
-  const note = h('input', { type: 'text', value: a?.note || '', placeholder: 'Ví dụ: gói Pro, ngày gia hạn…' });
+  const note = h('input', { type: 'text', value: a?.note || '', placeholder: 'Nhập ghi chú (nếu có)…' });
   const appHint = h('p', { class: 'muted small-text' });
   const syncAppRow = () => {
     const ap = S.kinds[kind.value];
@@ -628,7 +628,7 @@ function accountDialog(a = null) {
   openModal(a ? 'Sửa tài khoản' : 'Thêm tài khoản', [
     h('p', { class: 'muted small-text', text: 'NuaXospt không đăng nhập hộ và không lưu mật khẩu. Đây chỉ là nhãn để bạn biết dự án đang ở tài khoản nào; bạn vẫn tự đăng nhập trong từng app.' }),
     h('label', {}, 'Email đăng nhập ', h('span', { class: 'hint', text: '(một email có thể thêm nhiều lần, mỗi lần một con AI)' })), email,
-    h('label', {}, 'Tên con AI ', h('span', { class: 'hint', text: '(bạn tự đặt, ví dụ "Claude Ultra")' })), aiName,
+    h('label', {}, 'Tên con AI ', h('span', { class: 'hint', text: '(tự đặt để phân biệt)' })), aiName,
     h('label', {}, 'Cách NuaXospt kết nối ', h('span', { class: 'hint', text: '(tự chọn theo tên con AI, có thể đổi)' })), kind,
     appHint,
     lists,
