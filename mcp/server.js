@@ -25,7 +25,7 @@ const INSTRUCTIONS = `NuaXospt lưu bộ nhớ dự án trên máy người dùn
 - Cần thông tin từ dự án khác: get_project_context với id dự án đó, hoặc search_projects. Dự án đã liên kết tự hiện phần tóm tắt.
 - Nội dung quan trọng chưa nằm trong file nào (kịch bản, prompt, code) thì lưu bằng save_file trước khi bàn giao.
 - NuaXospt là trung tâm điều phối: cần năng lực bạn không có (tạo ảnh, video, giọng nói…) hoặc người dùng chỉ định công cụ khác thì dùng delegate (xem list_tools), rồi get_job để lấy kết quả. Lời nhắn có ghi job_id thì khi xong gọi submit_result. Sắp hết token thì gọi report_limit.
-- Cập nhật tiến độ bằng get_tasks / add_task / update_task (ngắn gọn, không gọi liên tục).`;
+- CẬP NHẬT TIẾN ĐỘ TRỰC TIẾP: Mỗi khi bạn hoàn thành một công việc có trong danh sách TASKS.md (#n), hãy gọi ngay \`update_task\` (done: true) để thanh Tiến độ trên NuaXospt tự động nhảy % theo thời gian thực; nếu phát sinh đầu việc mới cần làm tiếp thì gọi \`add_task\`.`;
 
 const ok = (text) => ({ content: [{ type: 'text', text }] });
 // Nhắc lại quy tắc gần hết gói trong mọi câu trả lời liên quan tới dự án đó.
@@ -96,6 +96,9 @@ export function createServer() {
     wrap(async (a) => {
       const p = store.requireProject(a.project);
       const updated = store.writeHandoff(p.id, a, a.agent || 'AI');
+      try {
+        tasks.reconcileTasks(p.id, { done: a.done || [], nextSteps: a.nextSteps || [], addNewNext: true }, a.agent || 'AI');
+      } catch { /* bỏ qua */ }
       const pending = updated.pendingHandoff
         ? ` Dự án đang chờ chuyển sang "${store.getAccount(updated.pendingHandoff.toAccountId)?.name || '?'}"; người dùng sẽ hoàn tất trong app NuaXospt.`
         : '';

@@ -290,3 +290,36 @@ test('bàn giao tự động các file dài: saveSingleProjectFile nối mảnh 
   assert.match(fs.readFileSync(path.join(wd, 'HUONG-DAN-AI-TIEP-NHAN.md'), 'utf8'), /Đọc CLAUDE\.md/);
   assert.match(store.readProjectDocs(p.id).state, /Xong phân hệ HR/, 'giữ nguyên STATE.md đã có');
 });
+
+test('tự động cập nhật Tiến độ (reconcileTasks) khi AI hoàn thành các việc (theo mã PR & từ khoá) và thêm việc mới', () => {
+  const p = importer.importStructured({
+    name: 'NuaX Tiến độ',
+    nextSteps: [
+      'Khi anh umin báo: merge một lượt các PR bản B (#118, #122, #130, #132, #134, #136, #139) vào claude/project-thread-mfim1o',
+      'Merge các PR bản A còn mở (#129, #140, #141, #142) sau khi typecheck + test đạt.',
+      'Mỗi ngày 16h (giờ VN) cập nhật CLAUDE.md và HANDOFF.md.',
+    ],
+    agent: 'Claude',
+  });
+  assert.equal(tasks.listTasks(p.id).done, 0);
+  assert.equal(tasks.listTasks(p.id).total, 3);
+
+  // Sau khi AI merge xong cả PR bản A lẫn PR bản B và báo cáo bàn giao mới
+  importer.importStructured({
+    targetProject: p.id,
+    done: [
+      'Bản A: gộp #140, #141, #142 vào #143, kiểm tra đạt, đã merge',
+      'Bản B: gộp #139 (gồm #134, #136), #132 vào #144, kiểm tra đạt, đã merge',
+    ],
+    nextSteps: [
+      'Mỗi ngày 16h (giờ VN) cập nhật CLAUDE.md và HANDOFF.md.',
+      'Kiểm thử gói nuax-cap-nhat.zip mới trên hosting luuanhmedia.com',
+    ],
+    agent: 'Claude',
+  });
+
+  const after = tasks.listTasks(p.id);
+  assert.equal(after.done, 2, 'tự động đánh dấu xong 2 đầu việc merge PR A và PR B');
+  assert.equal(after.total, 4, 'giữ việc định kỳ 16h chưa xong và thêm 1 việc tiếp theo mới');
+  assert.equal(after.percent, 50);
+});

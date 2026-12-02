@@ -153,3 +153,122 @@ export function nextTask(projectId) {
   }
   return null;
 }
+
+const STOP_WORDS = new Set([
+  'cac', 'cua', 'vao', 'cho', 'khi', 'sau', 'mot', 'nhung', 'trong', 'tren', 'theo', 'voi',
+  'con', 'duoc', 'nay', 'nua', 'can', 'phai', 'the', 'and', 'for', 'with', 'from', 'into',
+]);
+
+function normTaskStr(s) {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9#]+/g, ' ')
+    .trim();
+}
+
+function sigTokens(s) {
+  return normTaskStr(s)
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+}
+
+/**
+ * So khớp ngữ nghĩa 0-token giữa một công việc trong TASKS.md và một dòng trong mục "Đã xong" / "Bước tiếp theo":
+ * - Khớp theo mã PR / Issue (#140, #141, #142…) nếu trùng >= 50% (tối thiểu 2 mã) hoặc trùng mã duy nhất kèm từ khoá.
+ * - Khớp theo tập từ khoá đặc trưng (>= 60% từ khoá của việc xuất hiện trong dòng đối chiếu).
+ */
+export function taskMatchesLine(taskText, lineText) {
+  const a = normTaskStr(taskText);
+  const b = normTaskStr(lineText);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 14 && (b.includes(a) || (b.length >= 14 && a.includes(b)))) return true;
+
+  const refsA = [...new Set(a.match(/#\d+\b/g) || [])];
+  const refsB = new Set(b.match(/#\d+\b/g) || []);
+  if (refsA.length >= 2) {
+    const hitRefs = refsA.filter((r) => refsB.has(r)).length;
+    if (hitRefs >= 2 && hitRefs / refsA.length >= 0.5) return true;
+  }
+
+  const tokA = [...new Set(sigTokens(taskText))];
+  const tokB = new Set(sigTokens(lineText));
+  if (tokA.length >= 3) {
+    const hits = tokA.filter((w) => tokB.has(w)).length;
+    if (hits / tokA.length >= 0.6) return true;
+  }
+  return false;
+}
+
+/**
+ * Tự động đối chiếu & cập nhật tiến độ TASKS.md mỗi khi nhận bản bàn giao / nhập từ AI / đồng bộ thư mục:
+ * 1. Việc nào đang chưa xong (`!t.done`) mà đã xuất hiện trong `done[]` (và không còn nằm trong `nextSteps[]`) -> tự động tick `[x]`!
+ * 2. Nếu `addNewNext = true`: bước nào trong `nextSteps[]` chưa từng có trong TASKS.md -> tự động thêm mới vào mốc "Tiếp theo".
+ */
+export function reconcileTasks(projectId, { done = [], nextSteps = [], addNewNext = true, milestone = 'Tiếp theo' } = {}, agent = 'AI') {
+  const p = requireProject(projectId);
+  const cleanDone = (done || []).map((x) => String(x || '').trim()).filter(Boolean);
+  const cleanNext = (nextSteps || []).map((x) => String(x || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!cleanDone.length && !cleanNext.length) return listTasks(p.id);
+
+  const data = listTasks(p.id);
+  let completedCount = 0;
+  let addedCount = 0;
+
+  if (cleanDone.length) {
+    for (const ms of data.milestones) {
+      for (const t of ms.tasks) {
+        if (t.done) continue;
+        const stillInNext = cleanNext.some((ns) => taskMatchesLine(t.text, ns));
+        if (stillInNext) continue;
+        const matchedDone = cleanDone.some((dn) => taskMatchesLine(t.text, dn));
+        if (matchedDone) {
+          t.done = true;
+          completedCount++;
+          appendLog(p.id, `Tự động đánh dấu xong việc: ${t.text}`, agent);
+        }
+      }
+    }
+  }
+
+  if (addNewNext && cleanNext.length) {
+    const allTasks = data.milestones.flatMap((ms) => ms.tasks);
+    let targetMs = data.milestones.find((x) => x.title.toLowerCase() === milestone.toLowerCase());
+    for (const step of cleanNext.slice(0, 20)) {
+      if (allTasks.some((t) => taskMatchesLine(t.text, step) || taskMatchesLine(step, t.text))) continue;
+      if (!targetMs) {
+        targetMs = { title: milestone, tasks: [] };
+        data.milestones.push(targetMs);
+      }
+      const newTask = { text: step, done: false };
+      targetMs.tasks.push(newTask);
+      allTasks.push(newTask);
+      addedCount++;
+      appendLog(p.id, `Thêm việc: ${step}`, agent);
+    }
+  }
+
+  if (completedCount || addedCount) {
+    return save(p.id, data);
+  }
+  return data;
+}
+
+function sectionBullets(md, heading) {
+  const m = String(md || '').match(new RegExp(`^##\\s+${heading}[^\\n]*\\n([\\s\\S]*?)(?=\\n##\\s+|$(?![\\s\\S]))`, 'im'));
+  if (!m) return [];
+  return m[1]
+    .split('\n')
+    .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
+    .filter((l) => l && !/^\(.*\)$/.test(l));
+}
+
+/** Đọc mục "## Đã xong" và "## Bước tiếp theo" trong văn bản STATE.md / bàn giao để tự động tick tiến độ TASKS.md. */
+export function reconcileTasksFromStateMarkdown(projectId, markdown, { addNewNext = false } = {}, agent = 'AI') {
+  const done = sectionBullets(markdown, 'Đã xong');
+  const nextSteps = sectionBullets(markdown, 'Bước tiếp theo');
+  return reconcileTasks(projectId, { done, nextSteps, addNewNext }, agent);
+}

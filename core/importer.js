@@ -21,7 +21,7 @@ import {
   readProjectDocs,
 } from './store.js';
 import { HANDOFF_TEMPLATE } from './handoff.js';
-import { addTask, listTasks, tasksPath, renderTasks } from './tasks.js';
+import { addTask, listTasks, tasksPath, renderTasks, reconcileTasks } from './tasks.js';
 import { listClaudeSessions, listCodexSessions, sessionToMarkdown } from './sessions.js';
 import { gitInfo } from './folders.js';
 import { syncToWorkdir } from './folder-sync.js';
@@ -609,12 +609,7 @@ export function importStructured({
     },
     agent,
   );
-  if (createTasksFromNext && nextSteps?.length) {
-    const existing = listTasks(p.id).total;
-    if (existing === 0) {
-      for (const step of nextSteps.slice(0, 20)) addTask(p.id, step, { milestone: 'Tiếp theo' }, agent);
-    }
-  }
+  reconcileTasks(p.id, { done, nextSteps, addNewNext: createTasksFromNext, milestone: 'Tiếp theo' }, agent);
   appendLog(
     p.id,
     `Nhập dữ liệu từ cuộc trò chuyện (${agent})${written.length + imported.length ? ` · rút trích ${written.length + imported.length} file vào thư mục dự án` : ''}`,
@@ -654,6 +649,7 @@ export function importFromMarkdown({
   const goal = pickSection(cleanMd, 'Mục tiêu').replace(/^[-*]\s*/, '').split('\n')[0] || '';
   const wdText = pickSection(cleanMd, 'Thư mục làm việc').split('\n')[0]?.replace(/^[-*]\s*/, '').trim() || '';
   const explicitWorkdir = workdir || (wdText.startsWith('/') ? wdText : null);
+  const doneItems = bullets(pickSection(cleanMd, 'Đã xong'));
   const nextSteps = bullets(pickSection(cleanMd, 'Bước tiếp theo'));
   const needFolder = autoCreateWorkdir || extracted.length > 0 || (externalPaths && externalPaths.length > 0);
 
@@ -679,9 +675,7 @@ export function importFromMarkdown({
   ].filter(Boolean).join('\n');
 
   writeHandoffText(p.id, stateBody, agent);
-  if (nextSteps.length && listTasks(p.id).total === 0) {
-    for (const s of nextSteps.slice(0, 20)) addTask(p.id, s, { milestone: 'Tiếp theo' }, 'NuaXospt');
-  }
+  reconcileTasks(p.id, { done: doneItems, nextSteps, addNewNext: true, milestone: 'Tiếp theo' }, agent);
   appendLog(
     p.id,
     `Nhập dự án từ ${agent}${fileSummaryLines.length ? ` (đã ghép ${fileSummaryLines.length} file vào ${p.workdir})` : ''}`,

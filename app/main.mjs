@@ -828,7 +828,11 @@ const handlers = {
     clipboard.writeText(prompt);
     return { project: projectView(p), from, to: store.getAccount(toAccountId), prompt };
   },
-  pasteHandoff: ({ id, text, agent }) => projectView(store.writeHandoffText(id, text, agent)),
+  pasteHandoff: ({ id, text, agent }) => {
+    const updated = store.writeHandoffText(id, text, agent);
+    try { tasks.reconcileTasksFromStateMarkdown(id, text, { addNewNext: true }, agent || 'Dán tay'); } catch { /* bỏ qua */ }
+    return projectView(updated);
+  },
   autoDigest: (id) => {
     const f = handoff.buildAutoDigest(id);
     if (!f) throw new Error('Không tìm thấy phiên Claude Code/Codex nào cho thư mục làm việc của dự án này.');
@@ -1481,13 +1485,16 @@ if (!app.requestSingleInstanceLock()) {
     }
     createWindow();
     watchDownloads();
-    // Theo dõi thay đổi trực tiếp trên activity.json (do tiến trình cầu nối MCP ngoài ghi khi import_session / write_handoff)
+    // Theo dõi trực tiếp thay đổi trên TASKS.md, STATE.md, relay.json và activity.json (do tiến trình MCP ngoài cập nhật)
     try {
       let fsDebounce = null;
-      fs.watch(relayHome(), (_ev, fname) => {
-        if (!fname || (!fname.startsWith('activity.json') && fname !== 'projects')) return;
+      fs.watch(relayHome(), { recursive: process.platform === 'darwin' }, (_ev, fname) => {
+        if (!fname) return;
+        const s = String(fname);
+        if (s.startsWith('.git') || s.endsWith('.tmp')) return;
+        if (!/(^activity\.json|TASKS\.md$|STATE\.md$|relay\.json$)/.test(s)) return;
         clearTimeout(fsDebounce);
-        fsDebounce = setTimeout(() => changed(), 250);
+        fsDebounce = setTimeout(() => changed(), 220);
       });
     } catch { /* bỏ qua */ }
     powerMonitor.on('resume', () => {

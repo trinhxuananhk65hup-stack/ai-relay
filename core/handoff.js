@@ -180,6 +180,7 @@ export function resumePrompt(projectId, account) {
       `[NuaXospt] Tiếp tục dự án "${p.name}". Dùng công cụ nuaxospt: gọi get_project_context cho dự án "${p.id}".`,
       'Chỉ làm dự án này trong cuộc trò chuyện này, không trộn với dự án hay Project Claude khác.',
       'Đọc kỹ, tóm tắt lại hiện trạng và bước tiếp theo trong 5 đến 10 dòng, rồi chờ tôi xác nhận trước khi làm tiếp.',
+      'Trong lúc làm: mỗi khi hoàn thành xong một công việc (#n) trong TASKS.md, hãy gọi ngay update_task để thanh Tiến độ trên NuaXospt tự động cập nhật.',
       p.workdir ? `Thư mục làm việc: ${p.workdir} (trong thư mục luôn có sẵn .nuaxospt/TIEN-DO.md đồng bộ tiến độ & bàn giao mới nhất)` : '',
     ]
       .filter(Boolean)

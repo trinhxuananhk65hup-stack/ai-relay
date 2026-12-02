@@ -17,7 +17,7 @@ import {
   appendLog,
   setFolderSyncHook,
 } from './store.js';
-import { tasksPath, listTasks, setTaskSyncHook } from './tasks.js';
+import { tasksPath, listTasks, setTaskSyncHook, reconcileTasksFromStateMarkdown } from './tasks.js';
 import { libraryContextForProject } from './library.js';
 
 export const SYNC_DIR_NAME = '.nuaxospt';
@@ -259,6 +259,12 @@ export function pullFromWorkdir(projectId) {
     inSync = false;
   }
 
+  // Nếu AI bên ngoài cập nhật .nuaxospt/STATE.md (mục Đã xong) mà chưa sửa TASKS.md, tự động đối chiếu tick tiến độ luôn!
+  if (pulled.includes('state') && !pulled.includes('tasks')) {
+    try {
+      reconcileTasksFromStateMarkdown(p.id, readTextSafe(projectPaths(p.id).state), { addNewNext: false }, 'Đồng bộ thư mục');
+    } catch { /* bỏ qua */ }
+  }
   // Luôn làm mới lại TIEN-DO.md và bảng băm để hai đầu khớp nhau hoàn toàn
   const synced = syncToWorkdir(p.id);
   // Đảm bảo listTasks hợp lệ nếu TASKS.md vừa được cập nhật
