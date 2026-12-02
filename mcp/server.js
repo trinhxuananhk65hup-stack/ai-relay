@@ -125,14 +125,20 @@ export function createServer() {
   server.registerTool(
     'save_file',
     {
-      description: 'Lưu một file chữ (kịch bản, prompt, code, ghi chú) vào thư mục files/ của dự án để AI sau dùng lại.',
-      inputSchema: { project: z.string(), path: z.string().describe('Đường dẫn tương đối, ví dụ "kich-ban/tap-1.md"'), content: z.string() },
+      description: 'Lưu một file (kịch bản, tài liệu dài, code, cấu hình, hoặc file có sẵn trên máy) thẳng vào dự án và Thư mục chính (workdir). Dùng để đẩy từng file dài sang NuaXospt (hỗ trợ append: true khi chia nhiều phần cho file cực lớn, và local_path để chép file trên máy 0 token) thay vì bắt người dùng tải tay.',
+      inputSchema: {
+        project: z.string(),
+        path: z.string().describe('Đường dẫn tương đối, ví dụ "HANDOFF.md" hoặc "deploy/hosting/tu-cap-nhat.sh"'),
+        content: z.string().optional().describe('Nội dung chữ của file (hoặc phần nối tiếp khi append = true)'),
+        append: z.boolean().optional().describe('Đặt true khi file rất dài cần nối tiếp phần 2, phần 3… vào cuối file đã lưu ở lượt trước'),
+        local_path: z.string().optional().describe('Đường dẫn tuyệt đối trên máy Mac nếu file đã nằm sẵn trên ổ cứng (ảnh, zip, video, tài liệu) — NuaXospt tự chép 0 token'),
+      },
     },
-    wrap(async ({ project, path: rel, content }) => {
+    wrap(async ({ project, path: rel, content = '', append = false, local_path = '' }) => {
       const p = store.requireProject(project);
-      const full = store.saveProjectFile(p.id, rel, content);
-      store.appendLog(p.id, `Lưu file ${rel}`, 'AI');
-      return okFor(p.id, `Đã lưu ${full}`);
+      const r = importer.saveSingleProjectFile(p.id, { path: rel, content, append, localPath: local_path, agent: 'AI' });
+      store.appendLog(p.id, `Lưu file ${rel}${append ? ' (nối tiếp)' : ''}`, 'AI');
+      return okFor(p.id, `Đã lưu ${r.savedPath}`);
     }),
   );
 
@@ -424,7 +430,7 @@ export function createServer() {
     'import_session',
     {
       description:
-        'Nhập toàn bộ một cuộc trò chuyện / dự án đang làm vào NuaXospt: tạo dự án mới (khi không truyền target_project) hoặc cập nhật vào dự án đang có, lưu bàn giao STATE.md, quyết định, và tự tạo công việc từ nextSteps.',
+        'Nhập toàn bộ một cuộc trò chuyện / dự án đang làm vào NuaXospt: tạo dự án mới (khi không truyền target_project) hoặc cập nhật vào dự án đang có, lưu bàn giao STATE.md, quyết định, và tự tạo công việc từ nextSteps. LƯU Ý: Với các file dài không tiện nhét chung vào extracted_files trong 1 lần gọi, hãy gọi tiếp công cụ save_file cho từng file ngay sau lệnh này (tuyệt đối không xuất file đính kèm bắt người dùng tải tay).',
       inputSchema: {
         target_project: z.string().optional().describe('Id hoặc tên dự án đang có (để trống = tạo dự án mới)'),
         name: z.string().optional().describe('Tên dự án mới (nếu tạo mới)'),

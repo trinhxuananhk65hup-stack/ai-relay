@@ -239,3 +239,54 @@ người dùng bỏ tick file này
   assert.equal(fs.existsSync(path.join(p.workdir, 'debug.log')), false);
   assert.equal(fs.existsSync(path.join(p.workdir, 'extra/khong-can.txt')), false);
 });
+
+test('bàn giao tự động các file dài: saveSingleProjectFile nối mảnh (append) + autoIngestDownloadFile tự bung file *-nuaxospt.md (kể cả 4 backticks & .env.example)', () => {
+  const wd = fs.mkdtempSync(path.join(root, 'nuax-main-'));
+  const p = store.createProject({ name: 'NuaX', workdir: wd });
+  store.writeHandoff(p.id, { goal: 'Quản trị NuaX', done: ['Xong phân hệ HR'] }, 'Claude');
+
+  // 1. MCP save_file chia mảnh append cho file cực dài
+  importer.saveSingleProjectFile(p.id, { path: 'docs/LONG.md', content: 'Phần 1\n' });
+  importer.saveSingleProjectFile(p.id, { path: 'docs/LONG.md', content: 'Phần 2\n', append: true });
+  assert.equal(fs.readFileSync(path.join(wd, 'docs/LONG.md'), 'utf8'), 'Phần 1\nPhần 2\n');
+
+  // 2. Khi tải file nuax-xuat-file-chot-nuaxospt.md về Downloads: tự nhận diện dự án nuax, bóc cả 4 file (4 backticks lồng 3 backticks, .env.example, script) mà giữ nguyên STATE.md
+  const dlDir = fs.mkdtempSync(path.join(root, 'dl-auto-'));
+  const exportedMd = path.join(dlDir, 'nuax-xuat-file-chot-nuaxospt.md');
+  fs.writeFileSync(exportedMd, [
+    '# Các file chốt bổ sung của dự án NuaX',
+    '',
+    '## 1. `HANDOFF.md`',
+    '````markdown',
+    '# Lịch sử bàn giao',
+    '```bash',
+    'npm run start',
+    '```',
+    '````',
+    '',
+    '## 2. `deploy/hosting/tu-cap-nhat.sh`',
+    '```bash',
+    '#!/bin/bash',
+    'echo "cap nhat"',
+    '```',
+    '',
+    '## 3. `.env.example`',
+    '```ini',
+    'PORT=3000',
+    '```',
+    '',
+    '=== FILE: HUONG-DAN-AI-TIEP-NHAN.md ===',
+    'Đọc CLAUDE.md trước khi sửa code.',
+    '=== END FILE ===',
+  ].join('\n'));
+
+  const res = importer.autoIngestDownloadFile(exportedMd);
+  assert.ok(res);
+  assert.equal(res.project.id, p.id);
+  assert.equal(res.count, 4);
+  assert.match(fs.readFileSync(path.join(wd, 'HANDOFF.md'), 'utf8'), /npm run start/);
+  assert.match(fs.readFileSync(path.join(wd, 'deploy/hosting/tu-cap-nhat.sh'), 'utf8'), /cap nhat/);
+  assert.match(fs.readFileSync(path.join(wd, '.env.example'), 'utf8'), /PORT=3000/);
+  assert.match(fs.readFileSync(path.join(wd, 'HUONG-DAN-AI-TIEP-NHAN.md'), 'utf8'), /Đọc CLAUDE\.md/);
+  assert.match(store.readProjectDocs(p.id).state, /Xong phân hệ HR/, 'giữ nguyên STATE.md đã có');
+});

@@ -633,6 +633,22 @@ function attachDownload(file) {
     return;
   }
   if (!st.isFile() || st.size === 0) return;
+  // Ưu tiên 1: Tự động bắt file bàn giao / gói file chốt (*-nuaxospt.md, *-xuat-file-chot*.md, .zip khi đang chờ Nhập từ AI)
+  try {
+    const autoImp = importer.autoIngestDownloadFile(file);
+    if (autoImp) {
+      attached.add(file);
+      notify(
+        `dl-imp-${file}`,
+        `✓ Đã tự động nhận file vào "${autoImp.project.name}"`,
+        autoImp.count ? `Đã bóc tách & ghép ${autoImp.count} file từ ${path.basename(file)} vào thư mục chính.` : `Đã cập nhật bàn giao từ ${path.basename(file)}.`,
+      );
+      changed();
+      return;
+    }
+  } catch (e) {
+    console.error('Tự động nhập file tải về lỗi:', e.message);
+  }
   const waiting = jobs.allOpenJobs(store.listProjects).filter((j) => j.status === 'waiting_result' && j.mode === 'paste' && j.pastedAt && Date.parse(j.pastedAt) <= st.mtimeMs + 1000);
   if (!waiting.length) {
     // Không có việc con chờ: gắn cho luồng dán (ChatGPT, Gemini…) đang chờ câu trả lời gần nhất.
@@ -1464,6 +1480,7 @@ if (!app.requestSingleInstanceLock()) {
       } catch { /* bỏ qua */ }
     }
     createWindow();
+    watchDownloads();
     // Theo dõi thay đổi trực tiếp trên activity.json (do tiến trình cầu nối MCP ngoài ghi khi import_session / write_handoff)
     try {
       let fsDebounce = null;

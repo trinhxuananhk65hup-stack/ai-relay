@@ -8,6 +8,8 @@ import { relayHome, userHome } from './paths.js';
 import {
   createProject,
   getProject,
+  listProjects,
+  findProject,
   requireProject,
   updateProject,
   writeHandoff,
@@ -23,7 +25,7 @@ import { addTask, listTasks, tasksPath, renderTasks } from './tasks.js';
 import { listClaudeSessions, listCodexSessions, sessionToMarkdown } from './sessions.js';
 import { gitInfo } from './folders.js';
 import { syncToWorkdir } from './folder-sync.js';
-import { completeImportActivity } from './activity.js';
+import { completeImportActivity, listActivities, upsertActivity } from './activity.js';
 
 export const defaultWorkspaceRoot = () => path.join(relayHome(), 'workspace');
 
@@ -41,7 +43,7 @@ export function cleanRelPath(raw) {
   return parts.join('/');
 }
 
-const VALID_FILE_PATH_RE = /^(?:[\w.-]+\/)*[\w.-]+\.[a-z0-9]{1,10}$/i;
+const VALID_FILE_PATH_RE = /^(?:[\w.-]+\/)*(?:[\w.-]+\.[a-z0-9]{1,12}|\.[a-z0-9][\w.-]*)$/i;
 
 const JUNK_DIRS = new Set([
   '.DS_Store', '__MACOSX', 'Thumbs.db', 'node_modules', '.git',
@@ -129,12 +131,12 @@ export function extractFilesFromMarkdown(text) {
     putCandidate(explicitMap, m[1], m[2].replace(/\r?\n$/, ''));
   }
 
-  // 2) & 3) Khối fenced code ```...``` có kèm đường dẫn file: lấy bản xuất hiện CUỐI CÙNG trong lịch sử chat
+  // 2) & 3) Khối fenced code ```...``` hoặc ````...```` (hỗ trợ cả file .md lồng ``` bên trong) có kèm đường dẫn file
   const fenceMap = new Map();
-  const simpleFenceRe = /```([^\n`]*)\r?\n([\s\S]*?)```/g;
+  const simpleFenceRe = /^(`{3,})([^\n`]*)\r?\n([\s\S]*?)^\1[ \t]*$/gm;
   while ((m = simpleFenceRe.exec(src)) !== null) {
-    const info = String(m[1] || '').trim();
-    const body = m[2];
+    const info = String(m[2] || '').trim();
+    const body = m[3];
     if (!body || !body.trim()) continue;
 
     let infoPath = null;
@@ -154,8 +156,11 @@ export function extractFilesFromMarkdown(text) {
     let abovePath = null;
     if (!infoPath) {
       const prevLine = (src.slice(0, m.index).trimEnd().split(/\r?\n/).pop() || '')
-        .replace(/^(?:#{1,6}|\*+|[-•]|\d+[.)])\s*/, '')
-        .replace(/^(?:File|Tệp|Đường dẫn|Path)\s*:\s*/i, '')
+        .replace(/^(?:#{1,6}\s*)+/, '')
+        .replace(/^(?:\*+\s*)?/, '')
+        .replace(/^(?:[-•]|\d+[.):])\s*/, '')
+        .replace(/^(?:File|Tệp|Đường dẫn|Path)\s*\d*\s*[:—–-]\s*/i, '')
+        .replace(/\s*\([^)]*\)\s*:?\s*$/, '')
         .replace(/[*`:]+$/g, '')
         .replace(/^[*`]+/g, '')
         .trim();
@@ -252,6 +257,74 @@ export function writeExtractedFiles(projectId, files = [], { autoCreateWorkdir =
   }
   syncToWorkdir(p.id);
   return { written, workdir: p.workdir };
+}
+
+/**
+ * Lưu / nối thêm (append) hoặc chép trực tiếp (localPath) 1 file đơn lẻ vào dự án & Thư mục chính (workdir).
+ * Cho phép AI chuyển không giới hạn số lượng file hoặc chia mảnh (append: true) với các file rất dài mà không bao giờ phải xuất file bắt người dùng tải tay.
+ */
+export function saveSingleProjectFile(projectId, { path: relPath, content = '', append = false, localPath = '', agent = 'AI' } = {}) {
+  let p = requireProject(projectId);
+  const rel = cleanRelPath(relPath);
+  if (!rel) throw new Error('Đường dẫn file không hợp lệ');
+
+  const existingDir = primaryFolderOf(p);
+  if (existingDir && !p.workdir) p = updateProject(p.id, { workdir: existingDir });
+
+  // Nếu truyền đường dẫn file có sẵn trên máy (ảnh, video, zip, hoặc file dài trong cowork/Downloads): chép thẳng 0 token
+  if (localPath && fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+    const workdir = p.workdir || ensureProjectWorkdir(p.id, { autoCreate: true }).workdir;
+    let dest = path.resolve(workdir, rel);
+    if (!dest.startsWith(path.resolve(workdir) + path.sep)) throw new Error('Đường dẫn nằm ngoài thư mục dự án');
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(localPath, dest);
+    if (fs.statSync(localPath).size <= 200_000) {
+      try { saveProjectFile(p.id, rel, fs.readFileSync(localPath)); } catch { /* bỏ qua */ }
+    }
+    syncToWorkdir(p.id);
+    try { completeImportActivity({ projectId: p.id, projectName: p.name, agent, filesCount: 1, kind: 'import' }); } catch { /* bỏ qua */ }
+    return { savedPath: dest, workdir };
+  }
+
+  // Lưu vào kho nội bộ files/ của dự án (hỗ trợ append cho file dài chia nhiều mảnh)
+  const internalTarget = path.resolve(projectPaths(p.id).files, rel);
+  let fullContent = String(content ?? '');
+  if (append && fs.existsSync(internalTarget)) {
+    try { fullContent = fs.readFileSync(internalTarget, 'utf8') + fullContent; } catch { /* bỏ qua */ }
+  }
+  const savedInternal = saveProjectFile(p.id, rel, fullContent);
+
+  // Đồng thời nếu dự án đã có Thư mục chính (workdir) trên máy thì ghi luôn vào Thư mục chính
+  let savedWorkdir = null;
+  if (p.workdir) {
+    let target = path.resolve(p.workdir, rel);
+    if (target.startsWith(path.resolve(p.workdir) + path.sep)) {
+      if (!append && fs.existsSync(target)) {
+        try {
+          const cur = fs.readFileSync(target, 'utf8');
+          if (cur !== fullContent) target = uniqueDestPath(path.resolve(p.workdir, 'tu-ai-online', rel));
+        } catch {
+          target = uniqueDestPath(path.resolve(p.workdir, 'tu-ai-online', rel));
+        }
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (append && fs.existsSync(target)) fs.appendFileSync(target, String(content ?? ''), 'utf8');
+      else fs.writeFileSync(target, fullContent, 'utf8');
+      savedWorkdir = target;
+      syncToWorkdir(p.id);
+    }
+  }
+  try {
+    upsertActivity({
+      id: `savefile-${p.id}`,
+      kind: 'import',
+      status: 'done',
+      projectId: p.id,
+      title: `Nhận file → "${p.name}"`,
+      detail: `Đã lưu tự động ${rel}${append ? ' (nối tiếp)' : ''}`,
+    });
+  } catch { /* bỏ qua */ }
+  return { savedPath: savedWorkdir || savedInternal, internalPath: savedInternal, workdir: p.workdir || null };
 }
 
 function copyDirClean(srcDir, dstRoot, imported, relPrefix = '') {
@@ -423,14 +496,17 @@ export function importChatPrompt({ mode = 'mcp', targetProject = null, newName =
   if (mode === 'mcp') {
     return [
       `Tôi muốn chuyển dự án đang làm này vào NuaXospt (${targetNote}).`,
-      'NGUYÊN TẮC CHẮT LỌC TINH GỌN:',
-      '- CHỈ LẤY NHỮNG FILE QUAN TRỌNG VÀ ĐANG DÙNG THỰC TẾ (mã nguồn chính, kịch bản chốt, prompt chuẩn, phụ đề, cấu hình). Nếu 1 file đã sửa qua nhiều lần (5–10 bản), TUYỆT ĐỐI CHỈ LẤY DUY NHẤT 1 PHIÊN BẢN MỚI NHẤT ĐÃ CHỐT CUỐI CÙNG. KHÔNG lấy bản nháp cũ, file thừa hay đoạn code thử nghiệm bị lỗi.',
+      'NGUYÊN TẮC BẮT BUỘC — BÀN GIAO TỰ ĐỘNG 100%, KHÔNG BẮT TÔI TẢI TAY:',
+      '- CHỈ LẤY NHỮNG FILE QUAN TRỌNG VÀ ĐANG DÙNG THỰC TẾ (mã nguồn chính, kịch bản chốt, tài liệu vận hành, prompt chuẩn, cấu hình). Nếu 1 file đã sửa qua nhiều lần (5–10 bản), CHỈ LẤY DUY NHẤT 1 PHIÊN BẢN MỚI NHẤT ĐÃ CHỐT CUỐI CÙNG, bỏ nháp/lỗi.',
+      '- TUYỆT ĐỐI KHÔNG gói các file văn bản/code/tài liệu dài thành file đính kèm bắt tôi phải tải tay hay tự copy-dán!',
       '',
       'CÁCH THỰC HIỆN (tự động chọn 1 trong 2, KHÔNG hỏi lại tôi):',
-      '1) NẾU phiên chat này ĐANG CÓ công cụ MCP `nuaxospt` (`import_session`): hãy gọi ngay `import_session` với:',
-      targetProject ? `   - target_project: "${targetProject.id}"` : `   - name: ${newName ? `"${newName}"` : '"<tên dự án ngắn gọn>"'}`,
-      effectiveWorkdir ? `   - workdir: "${effectiveWorkdir}"` : '   - goal, workdir (nếu biết), done, inProgress, nextSteps, decisions, triedFailed, extracted_files (chỉ bản mới nhất).',
-      '2) NẾU phiên chat này CHƯA KẾT NỐI `nuaxospt` (ví dụ đang mở trong Project / Cowork đám mây, bản Web online, hoặc chưa bật MCP): ĐỪNG báo lỗi và ĐỪNG hỏi lại — hãy XUẤT LUÔN NGAY LẬP TỨC nội dung dự án theo đúng mẫu chuẩn dưới đây để tôi dán vào NuaXospt:',
+      '1) NẾU phiên chat này ĐANG CÓ công cụ MCP `nuaxospt`:',
+      '   - Bước A: Gọi `import_session` trước để lưu tóm tắt bàn giao + các file ngắn:',
+      targetProject ? `     • target_project: "${targetProject.id}"` : `     • name: ${newName ? `"${newName}"` : '"<tên dự án ngắn gọn>"'}`,
+      effectiveWorkdir ? `     • workdir: "${effectiveWorkdir}"` : '     • goal, workdir (nếu biết), done, inProgress, nextSteps, decisions, triedFailed, extracted_files (các file gọn).',
+      '   - Bước B (BẮT BUỘC VỚI CÁC FILE DÀI): Với TẤT CẢ các file dài còn lại (như HANDOFF.md, CLAUDE.md, kịch bản dài, script, cấu hình…), hãy gọi tiếp công cụ `save_file` của `nuaxospt` TỪNG FILE MỘT để đẩy thẳng vào dự án (nếu 1 file rất dài thì chia thành nhiều đoạn gọi `save_file` với `append: true`; nếu file đã có đường dẫn trên máy Mac thì truyền `local_path`). Chạy cho tới khi 100% file chốt đã vào NuaXospt!',
+      '2) NẾU phiên chat này CHƯA KẾT NỐI `nuaxospt` (ví dụ đang mở trên trình duyệt Web online): ĐỪNG báo lỗi và ĐỪNG hỏi lại — nếu có thể xuất file tải về thì đặt tên file chứa hậu tố `-nuaxospt.md` (NuaXospt tự bắt trong Downloads), hoặc xuất trực tiếp theo mẫu chuẩn dưới đây:',
       '',
       pasteFormatBlock,
     ].join('\n');
@@ -733,4 +809,76 @@ export function cloneProject(sourceId, {
   appendLog(dst.id, `Nhân bản từ dự án "${src.name}" (${src.id})`, 'NuaXospt');
   try { completeImportActivity({ projectId: dst.id, projectName: dst.name, agent: 'NuaXospt', filesCount: 0, kind: 'clone' }); } catch { /* bỏ qua */ }
   return getProject(dst.id);
+}
+
+/**
+ * Tự động bắt & bóc tách file bàn giao / gói file chốt ngay khi vừa tải về ~/Downloads
+ * (VD: `nuax-xuat-file-chot-nuaxospt.md`, `*-nuaxospt.zip`, hoặc file tải về khi đang có tác vụ Nhập từ AI chờ ở cột trái).
+ */
+export function autoIngestDownloadFile(filePath) {
+  let st;
+  try {
+    st = fs.statSync(filePath);
+  } catch {
+    return null;
+  }
+  if (!st.isFile() || st.size === 0 || st.size > 250 * 1024 * 1024) return null;
+  const base = path.basename(filePath);
+  if (isJunkOrObsoletePath(base)) return null;
+  const lower = base.toLowerCase();
+  const isExplicitHandoff = /(?:nuaxospt|xuat-file-chot)/i.test(base);
+  const activeImport = listActivities().find(
+    (a) => a.kind === 'import' && (a.status === 'running' || a.status === 'waiting') && Date.now() - Date.parse(a.updatedAt || a.startedAt || 0) < 30 * 60_000,
+  );
+  if (!isExplicitHandoff && !activeImport) return null;
+
+  let targetProj = activeImport?.projectId ? getProject(activeImport.projectId) : null;
+  if (!targetProj) {
+    const byId = [...listProjects()].sort((a, b) => b.id.length - a.id.length);
+    targetProj = byId.find((p) => lower === `${p.id}.md` || lower === `${p.id}.zip` || lower.startsWith(`${p.id}-`) || lower.startsWith(`${p.id}_`)) || null;
+  }
+
+  if (/\.(?:md|markdown|txt)$/i.test(base) && st.size <= 10 * 1024 * 1024) {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const hasFullHandoff = /^#\s+Bàn giao/im.test(raw) && /^##\s+Mục tiêu/im.test(raw);
+    if (hasFullHandoff) {
+      if (!targetProj) {
+        const m = raw.match(/^#\s+Bàn giao:\s*(.+)$/im);
+        if (m) targetProj = findProject(m[1].trim());
+      }
+      const p = importFromMarkdown({
+        text: raw,
+        targetProject: targetProj?.id || null,
+        autoCreateWorkdir: true,
+        agent: 'Tải về tự động',
+      });
+      return { project: p, count: (p.extractedCount || 0) + (p.importedCount || 0), mode: 'handoff-md' };
+    }
+    const extracted = extractFilesFromMarkdown(raw);
+    if (extracted.length > 0 && targetProj) {
+      const pDir = primaryFolderOf(targetProj);
+      if (pDir && !targetProj.workdir) targetProj = updateProject(targetProj.id, { workdir: pDir });
+      const { written } = writeExtractedFiles(targetProj.id, extracted, { autoCreateWorkdir: true });
+      appendLog(targetProj.id, `Tự động bóc tách ${written.length} file từ ${base}`, 'NuaXospt');
+      try {
+        completeImportActivity({ projectId: targetProj.id, projectName: targetProj.name, agent: 'Tải về tự động', filesCount: written.length, kind: 'import' });
+      } catch { /* bỏ qua */ }
+      return { project: getProject(targetProj.id), count: written.length, mode: 'extracted-bundle' };
+    }
+    return null;
+  }
+
+  if (targetProj && (isExplicitHandoff || activeImport)) {
+    const pDir = primaryFolderOf(targetProj);
+    if (pDir && !targetProj.workdir) targetProj = updateProject(targetProj.id, { workdir: pDir });
+    const { imported } = ingestExternalFiles(targetProj.id, [filePath], { autoCreateWorkdir: true });
+    if (imported.length) {
+      appendLog(targetProj.id, `Tự động ghép ${imported.length} file từ ${base}`, 'NuaXospt');
+      try {
+        completeImportActivity({ projectId: targetProj.id, projectName: targetProj.name, agent: 'Tải về tự động', filesCount: imported.length, kind: 'import' });
+      } catch { /* bỏ qua */ }
+      return { project: getProject(targetProj.id), count: imported.length, mode: 'external-asset' };
+    }
+  }
+  return null;
 }
