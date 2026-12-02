@@ -722,13 +722,13 @@ async function onlineFilesOnlyDialog(project) {
   ]);
 }
 
-async function importDialog(defaultTargetProjectId = null) {
+async function importDialog(defaultTargetProjectId = null, defaultSourceApp = null) {
   const wsRoot = (await safe(() => R.defaultWorkspaceRoot())) || '~/NuaXospt/workspace';
   const allApps = Object.values(S.kinds).filter((k) => k.id !== 'other');
   const usedKinds = [...new Set((S.accounts || []).map((a) => a.kind).filter((k) => S.kinds[k] && k !== 'other'))];
   const otherApps = allApps.filter((a) => !usedKinds.includes(a.id));
 
-  let picked = usedKinds[0] || allApps[0]?.id || 'chatgpt';
+  let picked = (defaultSourceApp && S.kinds[defaultSourceApp]) ? defaultSourceApp : (usedKinds[0] || allApps[0]?.id || 'chatgpt');
   let customSourceName = '';
   const selectedExternalPaths = new Set();
 
@@ -840,7 +840,12 @@ async function importDialog(defaultTargetProjectId = null) {
             type: 'button',
             class: 'small',
             onclick: async () => {
-              const r = await safe(() => R.sendImportPromptToApp({ appId: appObj.id, text: prompt }));
+              const r = await safe(() => R.sendImportPromptToApp({
+                appId: appObj.id,
+                text: prompt,
+                targetProjectId: targetSel.value || null,
+                newName: newName.value.trim(),
+              }));
               if (r?.ok) toast(`Đã gửi lệnh chắt lọc bản mới nhất sang ${appObj.label}. Copy câu trả lời dán vào ô bên dưới nhé!`);
               else toast('Đã sao chép câu lệnh — hãy mở chat AI online và dán Cmd+V.');
             },
@@ -848,7 +853,15 @@ async function importDialog(defaultTargetProjectId = null) {
           h('button', {
             type: 'button',
             class: 'small',
-            onclick: () => R.copy(prompt || '').then(() => toast('Đã sao chép câu lệnh chắt lọc bản mới nhất — dán Cmd+V vào chat AI đang mở!')),
+            onclick: async () => {
+              await R.copy(prompt || '');
+              await R.trackImportWait({
+                appId: appObj?.id || picked,
+                targetProjectId: targetSel.value || null,
+                newName: newName.value.trim(),
+              }).catch(() => {});
+              toast('Đã sao chép câu lệnh chắt lọc bản mới nhất — dán Cmd+V vào chat AI đang mở!');
+            },
           }, '📋 Chép câu lệnh chắt lọc file'))),
       h('div', { style: 'margin-top:6px' }, pasted, detectedInfo),
       collector,
@@ -932,7 +945,12 @@ async function importDialog(defaultTargetProjectId = null) {
               const beforeIds = new Set(S.projects.map((p) => p.id));
               const beforeUpdated = Object.fromEntries(S.projects.map((p) => [p.id, p.updatedAt]));
               const freshPrompt = await buildMcpPrompt();
-              const r = await safe(() => R.sendImportPromptToApp({ appId: ap.id, text: freshPrompt }));
+              const r = await safe(() => R.sendImportPromptToApp({
+                appId: ap.id,
+                text: freshPrompt,
+                targetProjectId: targetSel.value || null,
+                newName: newName.value.trim(),
+              }));
               btn.disabled = false;
               fallbackDetails.open = true;
               statusNote.classList.remove('hidden');
@@ -962,6 +980,11 @@ async function importDialog(defaultTargetProjectId = null) {
             h('button', { type: 'button', class: 'small', onclick: async () => {
               const freshPrompt = await buildMcpPrompt();
               await R.copy(freshPrompt || '');
+              await R.trackImportWait({
+                appId: ap.id,
+                targetProjectId: targetSel.value || null,
+                newName: newName.value.trim(),
+              }).catch(() => {});
               fallbackDetails.open = true;
               toast('Đã sao chép câu lệnh để bạn tự dán Cmd+V');
             } }, '📋 Sao chép để tự dán')),

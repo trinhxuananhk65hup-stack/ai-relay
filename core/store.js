@@ -4,6 +4,7 @@ import { BUILTIN_APPS, mergeApps, cleanProfile } from './apps.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { relayHome, projectsDir, configPath, projectDir } from './paths.js';
+import { upsertActivity, removeActivity } from './activity.js';
 
 // Loại tài khoản = id của hồ sơ app AI (xem core/apps.js). Giữ tên ACCOUNT_KINDS cho mã cũ.
 export const ACCOUNT_KINDS = Object.fromEntries(
@@ -640,7 +641,19 @@ function markHandoffWritten(id, at) {
   const meta = getProject(id);
   meta.lastHandoffAt = at;
   meta.updatedAt = at;
-  if (meta.pendingHandoff) meta.pendingHandoff.writtenAt = at;
+  if (meta.pendingHandoff) {
+    meta.pendingHandoff.writtenAt = at;
+    try {
+      upsertActivity({
+        id: `move-${id}`,
+        kind: 'move',
+        status: 'waiting',
+        projectId: id,
+        title: `Chuyển "${meta.name}"`,
+        detail: `Đã có bàn giao → bấm hoàn tất sang ${accName(meta.pendingHandoff.toAccountId)}`,
+      });
+    } catch { /* bỏ qua */ }
+  }
   saveMeta(id, meta);
   return getProject(id);
 }
@@ -706,6 +719,16 @@ export function requestMove(id, toAccountId) {
   p.updatedAt = now();
   saveMeta(id, p);
   appendLog(id, `Yêu cầu chuyển từ ${accName(p.ownerAccountId)} sang ${accName(toAccountId)}`, 'NuaXospt');
+  try {
+    upsertActivity({
+      id: `move-${id}`,
+      kind: 'move',
+      status: 'waiting',
+      projectId: id,
+      title: `Chuyển "${p.name}"`,
+      detail: `Chờ bàn giao từ ${accName(p.ownerAccountId)} → ${accName(toAccountId)}`,
+    });
+  } catch { /* bỏ qua */ }
   return getProject(id);
 }
 
@@ -720,6 +743,16 @@ export function completeMove(id) {
   p.updatedAt = now();
   saveMeta(id, p);
   appendLog(id, `Đã chuyển sang ${accName(toAccountId)}`, 'NuaXospt');
+  try {
+    upsertActivity({
+      id: `move-${id}`,
+      kind: 'move',
+      status: 'done',
+      projectId: id,
+      title: `Chuyển "${p.name}"`,
+      detail: `Hoàn tất → ${accName(toAccountId)}`,
+    });
+  } catch { /* bỏ qua */ }
   return getProject(id);
 }
 
@@ -728,6 +761,7 @@ export function cancelMove(id) {
   if (!p) throw new Error(`Không tìm thấy dự án ${id}`);
   p.pendingHandoff = null;
   saveMeta(id, p);
+  try { removeActivity(`move-${id}`); } catch { /* bỏ qua */ }
   return getProject(id);
 }
 

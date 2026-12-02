@@ -10,6 +10,7 @@ import { loadConfig, saveConfig, slugify } from './store.js';
 const GITIGNORE = `# Do NuaXospt tạo: không sao lưu bí mật và file tạm
 secrets.json
 secrets.json.tmp
+activity.json
 *.tmp
 .DS_Store
 projects/*/snapshots/

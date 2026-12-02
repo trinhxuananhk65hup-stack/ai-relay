@@ -23,6 +23,7 @@ import { addTask, listTasks, tasksPath, renderTasks } from './tasks.js';
 import { listClaudeSessions, listCodexSessions, sessionToMarkdown } from './sessions.js';
 import { gitInfo } from './folders.js';
 import { syncToWorkdir } from './folder-sync.js';
+import { completeImportActivity } from './activity.js';
 
 export const defaultWorkspaceRoot = () => path.join(relayHome(), 'workspace');
 
@@ -543,6 +544,9 @@ export function importStructured({
     `Nhập dữ liệu từ cuộc trò chuyện (${agent})${written.length + imported.length ? ` · rút trích ${written.length + imported.length} file vào thư mục dự án` : ''}`,
     'NuaXospt',
   );
+  try {
+    completeImportActivity({ projectId: p.id, projectName: p.name, agent, filesCount: written.length + imported.length, kind: 'import' });
+  } catch { /* bỏ qua */ }
   return { ...getProject(p.id), extractedCount: written.length, importedCount: imported.length };
 }
 
@@ -607,6 +611,9 @@ export function importFromMarkdown({
     `Nhập dự án từ ${agent}${fileSummaryLines.length ? ` (đã ghép ${fileSummaryLines.length} file vào ${p.workdir})` : ''}`,
     'NuaXospt',
   );
+  try {
+    completeImportActivity({ projectId: p.id, projectName: p.name, agent, filesCount: fileSummaryLines.length, kind: 'import' });
+  } catch { /* bỏ qua */ }
   return { ...getProject(p.id), extractedCount: written.length, importedCount: imported.length };
 }
 
@@ -641,6 +648,7 @@ export function importLocalSession({ file, tool, targetProject = null, name = ''
   }
   writeHandoffText(p.id, `# Bàn giao: ${p.name}\n\n## Mục tiêu\n${p.goal || '(từ phiên trên máy)'}\n\n## Lịch sử gần nhất (${tool})\n\n${md}`, `Phiên ${tool}`);
   appendLog(p.id, `Nhập từ phiên ${tool} trên máy (0 token)`, 'NuaXospt');
+  try { completeImportActivity({ projectId: p.id, projectName: p.name, agent: tool, filesCount: 0, kind: 'import' }); } catch { /* bỏ qua */ }
   return getProject(p.id);
 }
 
@@ -665,6 +673,7 @@ export function importFromFolder({ folderPath, name = '', category = 'code' }) {
   ].filter(Boolean).join('\n\n');
   if (notes) writeHandoff(p.id, { goal: p.goal, notes, summary: 'Nhập từ thư mục trên máy' }, 'NuaXospt');
   appendLog(p.id, `Nhập từ thư mục ${abs}`, 'NuaXospt');
+  try { completeImportActivity({ projectId: p.id, projectName: p.name, agent: 'Thư mục trên máy', filesCount: 0, kind: 'import' }); } catch { /* bỏ qua */ }
   return getProject(p.id);
 }
 
@@ -722,5 +731,6 @@ export function cloneProject(sourceId, {
   }
   if (linkToSource) linkProjects(dst.id, src.id, true);
   appendLog(dst.id, `Nhân bản từ dự án "${src.name}" (${src.id})`, 'NuaXospt');
+  try { completeImportActivity({ projectId: dst.id, projectName: dst.name, agent: 'NuaXospt', filesCount: 0, kind: 'clone' }); } catch { /* bỏ qua */ }
   return getProject(dst.id);
 }

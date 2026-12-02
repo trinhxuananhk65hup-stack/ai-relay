@@ -152,6 +152,58 @@ function progressBar(pct, small = false) {
   return h('div', { class: 'progress' + (small ? ' small' : ''), title: `${pct}%` }, h('div', { class: 'bar', style: `width:${pct}%` }));
 }
 
+function renderSidebarTasks() {
+  const list = S.activities || [];
+  const activeCount = list.filter((x) => x.status === 'running' || x.status === 'waiting').length;
+  const hasFinished = list.some((x) => x.status === 'done' || x.status === 'error');
+  const KIND_ICON = { import: '📥', move: '🔀', handoff: '📝', clone: '📋', backup: '☁︎' };
+  const STATE_ICON = { running: '🔵', waiting: '🟠', done: '✅', error: '❌' };
+  const STATE_TEXT = { running: 'Đang chạy', waiting: 'Đang chờ', done: 'Xong', error: 'Cần xem' };
+
+  const onClickTask = (t) => {
+    const p = t.projectId ? S.projects.find((x) => x.id === t.projectId) : null;
+    if (t.kind === 'move' && p?.pendingHandoff) {
+      moveWatch = p.id;
+      renderMove(p.id);
+      return;
+    }
+    if (t.kind === 'import' && (t.status === 'waiting' || t.status === 'error')) {
+      importDialog(t.projectId || null, t.sourceApp || null);
+      return;
+    }
+    if (p) go({ name: 'project', id: p.id, tab: 'overview' });
+  };
+
+  return [
+    h('div', { class: 'nav-group nav-group-row' },
+      h('span', { text: 'Tác vụ' }),
+      activeCount
+        ? h('span', { class: 'task-live-pill', text: `${activeCount} đang chạy` })
+        : hasFinished
+          ? h('button', { class: 'link tiny-link', onclick: () => R.clearDoneActivities() }, 'Xoá xong')
+          : null),
+    list.length === 0
+      ? h('div', { class: 'sidebar-task-empty', text: 'Không có tác vụ nào đang chạy' })
+      : h('div', { class: 'sidebar-tasks' }, list.slice(0, 6).map((t) =>
+        h('div', {
+          class: `sidebar-task st-${t.status}`,
+          title: `${t.title}\n${t.detail || ''}`,
+          onclick: () => onClickTask(t),
+        },
+        h('div', { class: 'st-top' },
+          h('span', { class: 'st-title', text: `${STATE_ICON[t.status] || '•'} ${KIND_ICON[t.kind] || ''} ${t.title}` }),
+          h('button', {
+            class: 'st-dismiss',
+            title: 'Ẩn tác vụ này',
+            onclick: (e) => { e.stopPropagation(); R.dismissActivity(t.id); },
+          }, '✕')),
+        t.detail ? h('div', { class: 'st-detail', text: t.detail }) : null,
+        h('div', { class: 'st-meta' },
+          h('span', { class: `st-badge st-b-${t.status}`, text: STATE_TEXT[t.status] || t.status }),
+          h('span', { text: ago(t.updatedAt) }))))),
+  ];
+}
+
 function renderSidebar() {
   const nav = $('#sidebar');
   const item = (label, active, onclick, extra = null) => h('button', { class: 'nav-item' + (active ? ' active' : ''), onclick }, label, extra);
@@ -173,6 +225,7 @@ function renderSidebar() {
         () => go({ name: 'project', id: p.id, tab: view.id === p.id ? view.tab : 'overview' }),
         p.tasks?.total ? h('span', { class: 'count', text: `${p.tasks.percent}%` }) : null)),
     ]),
+    ...renderSidebarTasks(),
     h('footer', { class: 'sidebar-credit' },
       h('div', { class: 'credit-brand', text: 'NuaXospt™ © Trịnh Xuân Anh' }),
       h('div', { text: 'ĐT: 0838801992' }),

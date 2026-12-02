@@ -22,6 +22,7 @@ const names = [
   'listApiKeys', 'saveApiKey', 'setApiKeyState', 'setDefaultApiKey', 'removeApiKey', 'copyApiKey', 'revealApiKey',
   'syncProjectFolder', 'openWorkdirProgress',
   'defaultWorkspaceRoot', 'pickImportFiles', 'scanRecentDownloads', 'ingestProjectFiles',
+  'trackImportWait', 'dismissActivity', 'clearDoneActivities',
 ];
 
 const api = {};

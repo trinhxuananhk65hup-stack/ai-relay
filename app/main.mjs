@@ -28,6 +28,7 @@ import * as library from '../core/library.js';
 import * as importer from '../core/importer.js';
 import * as apiKeysMod from '../core/apikeys.js';
 import * as folderSync from '../core/folder-sync.js';
+import * as activity from '../core/activity.js';
 import { safeStorage, webContents } from 'electron';
 import os from 'node:os';
 
@@ -66,9 +67,25 @@ async function autoHandoff(id) {
   const prompt = handoff.handoffRequestPrompt(id, acc);
   clipboard.writeText(prompt);
   const cfg = store.loadConfig();
+  const isMove = !!p.pendingHandoff;
+  const actId = isMove ? `move-${id}` : `handoff-${id}`;
+  const actTitle = isMove ? `Chuyển "${p.name}"` : `Bàn giao "${p.name}"`;
+  activity.upsertActivity({
+    id: actId,
+    kind: isMove ? 'move' : 'handoff',
+    status: 'running',
+    projectId: id,
+    title: actTitle,
+    detail: `Đang lấy bàn giao từ ${acc?.name || 'AI'}…`,
+  });
+  changed();
   if (acc && CLI_KINDS.includes(acc.kind)) {
     const s = sessionFor(p, acc.kind);
-    if (!s) return { method: 'manual', prompt, error: 'Không tìm thấy phiên nào trong thư mục làm việc của dự án.' };
+    if (!s) {
+      activity.upsertActivity({ id: actId, status: 'waiting', detail: 'Chưa thấy phiên CLI · đã chép lệnh để dán tay' });
+      changed();
+      return { method: 'manual', prompt, error: 'Không tìm thấy phiên nào trong thư mục làm việc của dự án.' };
+    }
     const r = await automation.cliHandoff(s, prompt);
     const after = store.getProject(id);
     const written = !!after.lastHandoffAt && after.lastHandoffAt !== p.lastHandoffAt;
@@ -80,14 +97,37 @@ async function autoHandoff(id) {
       }
     }
     store.appendLog(id, written ? `Tự bàn giao qua ${acc.kind === 'codex' ? 'Codex' : 'Claude Code'}` : `Tự bàn giao không thành công: ${r.error || 'AI không ghi'}`, 'NuaXospt');
+    activity.upsertActivity({
+      id: actId,
+      status: isMove ? 'waiting' : (written ? 'done' : 'error'),
+      detail: written ? (isMove ? 'Đã ghi bàn giao · bấm hoàn tất chuyển' : 'Đã tự động ghi bàn giao') : (r.error || 'AI chưa ghi bàn giao'),
+    });
+    changed();
     return { method: 'cli', ok: written, tool: acc.kind, error: written ? null : r.error || 'AI chưa ghi bàn giao.', prompt };
   }
   if (automation.appNameFor(acc) && cfg.autoPaste) {
-    if (!accessibilityOk(true)) return { method: 'need-permission', prompt };
+    if (!accessibilityOk(true)) {
+      activity.upsertActivity({ id: actId, status: 'error', detail: 'Cần cấp quyền Trợ năng để tự gửi' });
+      changed();
+      return { method: 'need-permission', prompt };
+    }
     const r = await automation.pasteIntoApp(acc, { newChat: false, expect: prompt });
-    if (!r.ok) return { method: r.needPermission ? 'need-permission' : 'manual', prompt, error: r.error, uncertain: !!r.uncertain, accountId: acc.id };
-    return { method: acc.kind === 'claude-desktop' ? 'desktop' : 'desktop-reply', prompt, since: p.lastHandoffAt };
+    if (!r.ok) {
+      activity.upsertActivity({ id: actId, status: r.needPermission ? 'error' : 'waiting', detail: (r.error || 'Chờ dán tay lời nhắn bàn giao').slice(0, 120) });
+      changed();
+      return { method: r.needPermission ? 'need-permission' : 'manual', prompt, error: r.error, uncertain: !!r.uncertain, accountId: acc.id };
+    }
+    const hasMcp = !!store.listApps()[acc.kind]?.mcp;
+    activity.upsertActivity({
+      id: actId,
+      status: 'waiting',
+      detail: hasMcp ? `Đã gửi vào ${acc.name} · chờ AI ghi bàn giao…` : `Đã gửi vào ${acc.name} · chờ bạn dán câu trả lời`,
+    });
+    changed();
+    return { method: acc.kind === 'claude-desktop' || hasMcp ? 'desktop' : 'desktop-reply', prompt, since: p.lastHandoffAt };
   }
+  activity.upsertActivity({ id: actId, status: 'waiting', detail: 'Đã chép lệnh bàn giao · chờ bạn dán vào AI' });
+  changed();
   return { method: 'manual', prompt };
 }
 
@@ -279,6 +319,7 @@ function fullState() {
       return { targets: b.targets.length, lastBackupAt: b.lastBackupAt, failed: b.lastResults.some((x) => !x.ok) };
     })(),
     autopilot: { ...autopilot.autopilotSettings(), accepted: autopilotAccepted },
+    activities: activity.listActivities(),
   };
 }
 
@@ -1169,10 +1210,68 @@ const handlers = {
     if (copy) clipboard.writeText(text);
     return text;
   },
-  sendImportPromptToApp: async ({ appId, text }) => {
+  sendImportPromptToApp: async ({ appId, text, targetProjectId = null, newName = '' }) => {
     clipboard.writeText(text);
-    if (!accessibilityOk(true)) return { ok: false, needPermission: true, error: 'Cần quyền Trợ năng để tự dán vào app AI.' };
-    return automation.pasteIntoApp(appId, { newChat: false, expect: text });
+    const ap = store.getAppProfile(appId);
+    const appLabel = ap?.label || appId || 'AI';
+    const targetProj = targetProjectId ? store.getProject(targetProjectId) : null;
+    const targetSuffix = targetProj ? ` → "${targetProj.name}"` : newName ? ` → "${newName}"` : '';
+    const act = activity.upsertActivity({
+      kind: 'import',
+      status: 'running',
+      sourceApp: appId,
+      projectId: targetProjectId || null,
+      title: `Nhập từ ${appLabel}${targetSuffix}`,
+      detail: `Đang dán & gửi lệnh sang ${appLabel}…`,
+    });
+    changed();
+    if (!accessibilityOk(true)) {
+      activity.upsertActivity({ id: act.id, status: 'error', detail: 'Cần quyền Trợ năng (hoặc bấm Cmd+V để tự dán)' });
+      changed();
+      return { ok: false, needPermission: true, error: 'Cần quyền Trợ năng để tự dán vào app AI.' };
+    }
+    const r = await automation.pasteIntoApp(appId, { newChat: false, expect: text });
+    if (r.ok) {
+      activity.upsertActivity({
+        id: act.id,
+        status: 'waiting',
+        detail: `Đã gửi vào ${appLabel} · đang chờ AI lưu / xuất kết quả…`,
+      });
+    } else {
+      activity.upsertActivity({
+        id: act.id,
+        status: r.webManual ? 'waiting' : 'error',
+        detail: (r.error || 'Chưa tự gửi được — bấm để dán tay').slice(0, 120),
+      });
+    }
+    changed();
+    return r;
+  },
+  trackImportWait: ({ appId, targetProjectId = null, newName = '' }) => {
+    const ap = store.getAppProfile(appId);
+    const appLabel = ap?.label || appId || 'AI';
+    const targetProj = targetProjectId ? store.getProject(targetProjectId) : null;
+    const targetSuffix = targetProj ? ` → "${targetProj.name}"` : newName ? ` → "${newName}"` : '';
+    const act = activity.upsertActivity({
+      kind: 'import',
+      status: 'waiting',
+      sourceApp: appId,
+      projectId: targetProjectId || null,
+      title: `Nhập từ ${appLabel}${targetSuffix}`,
+      detail: `Đã chép lệnh · chờ bạn dán vào ${appLabel} & nhận kết quả`,
+    });
+    changed();
+    return act;
+  },
+  dismissActivity: (id) => {
+    activity.removeActivity(id);
+    changed();
+    return true;
+  },
+  clearDoneActivities: () => {
+    activity.clearFinishedActivities();
+    changed();
+    return true;
   },
   importFromMarkdown: (args) => {
     const p = importer.importFromMarkdown(args);
@@ -1365,6 +1464,15 @@ if (!app.requestSingleInstanceLock()) {
       } catch { /* bỏ qua */ }
     }
     createWindow();
+    // Theo dõi thay đổi trực tiếp trên activity.json (do tiến trình cầu nối MCP ngoài ghi khi import_session / write_handoff)
+    try {
+      let fsDebounce = null;
+      fs.watch(relayHome(), (_ev, fname) => {
+        if (!fname || (!fname.startsWith('activity.json') && fname !== 'projects')) return;
+        clearTimeout(fsDebounce);
+        fsDebounce = setTimeout(() => changed(), 250);
+      });
+    } catch { /* bỏ qua */ }
     powerMonitor.on('resume', () => {
       lastWakeAt = Date.now();
       setTimeout(() => autoBackup().catch(() => {}), 15_000);
