@@ -75,8 +75,15 @@ test('hàng chờ & ngắt riêng một luồng: dừng luồng chậm mà khôn
   const deps = { findCli: (n) => (n === 'agy' ? slowAgy : null), paste: async () => ({ ok: true }) };
   const p1 = threads.sendThreadMessage(p.id, t1.id, 'CHAM xử lý lâu', deps);
   const p2 = threads.sendThreadMessage(p.id, t2.id, 'nhanh', deps);
-  await new Promise((r) => setTimeout(r, 80));
-  assert.equal(runner.stopProcess(`${p.id}/${t1.id}`), true);
+  let stoppedOk = false;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 30));
+    if (runner.stopProcess(`${p.id}/${t1.id}`)) {
+      stoppedOk = true;
+      break;
+    }
+  }
+  assert.equal(stoppedOk, true);
   const [r1, r2] = await Promise.all([p1, p2]);
   assert.equal(r1.status, 'idle', 'ngắt lượt không bị coi là lỗi');
   assert.equal(r2.status, 'done', 'luồng song song vẫn chạy xong bình thường');

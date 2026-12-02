@@ -1163,9 +1163,9 @@ const handlers = {
   },
   // ---------- Nhập từ chat AI / thư mục & Nhân bản dự án ----------
   defaultWorkspaceRoot: () => importer.defaultWorkspaceRoot(),
-  importChatPrompt: ({ mode, targetProjectId, newName, copy = false }) => {
+  importChatPrompt: ({ mode, targetProjectId, newName, workdir = '', copy = false }) => {
     const targetProject = targetProjectId ? store.getProject(targetProjectId) : null;
-    const text = importer.importChatPrompt({ mode, targetProject, newName });
+    const text = importer.importChatPrompt({ mode, targetProject, newName, workdir });
     if (copy) clipboard.writeText(text);
     return text;
   },
@@ -1357,6 +1357,13 @@ if (!app.requestSingleInstanceLock()) {
       encrypt: (t) => safeStorage.encryptString(t),
       decrypt: (b) => safeStorage.decryptString(b),
     });
+    // Khi chạy từ bản đóng gói (/Applications/NuaXospt.app), tự sửa lại cầu nối MCP nếu trước đó đang trỏ vào đường dẫn dev cũ.
+    if (app.isPackaged) {
+      try {
+        const fixed = integ.repairInstalledBridges(mcpLaunch(), store.listApps());
+        if (fixed.length) invalidateIntegCache();
+      } catch { /* bỏ qua */ }
+    }
     createWindow();
     powerMonitor.on('resume', () => {
       lastWakeAt = Date.now();

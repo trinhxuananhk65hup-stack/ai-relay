@@ -394,21 +394,38 @@ export function scanRecentDownloads({ downloadsDir = path.join(userHome(), 'Down
     .map(({ mtimeMs, rev, ...rest }) => rest);
 }
 
-/** Lời nhắn gửi cho AI đang mở cuộc trò chuyện: yêu cầu CHẮT LỌC chỉ lấy bản chốt mới nhất & quan trọng, bỏ nháp/lỗi. */
-export function importChatPrompt({ mode = 'mcp', targetProject = null, newName = '' } = {}) {
+/** Lời nhắn gửi cho AI đang mở cuộc trò chuyện: tự gọi MCP nếu có, hoặc tự động xuất bản bàn giao chuẩn ngay nếu chat không có MCP (Project/Cowork đám mây, Web…). */
+export function importChatPrompt({ mode = 'mcp', targetProject = null, newName = '', workdir = '' } = {}) {
   const targetNote = targetProject
     ? `nhập vào dự án đang có "${targetProject.name}" (id: "${targetProject.id}")`
     : `tạo một dự án mới${newName ? ` tên "${newName}"` : ' (tự đặt tên ngắn gọn theo nội dung)'}`;
+  const pasteFormatBlock = [
+    HANDOFF_TEMPLATE.replace('<tên dự án>', newName || '<tên dự án ngắn gọn>'),
+    '## Thư mục làm việc',
+    workdir || '(đường dẫn trên máy nếu có, không thì để trống)',
+    '## File chốt cần tải tay từ bản online',
+    '(chỉ liệt kê tên các ảnh, video, âm thanh hoặc gói .zip QUAN TRỌNG & MỚI NHẤT cần giữ lại)',
+    '',
+    'Sau đó, chỉ với những file văn bản / code / kịch bản / prompt QUAN TRỌNG NHẤT (bản chốt mới nhất), xuất nguyên văn theo đúng cặp thẻ:',
+    '',
+    '=== FILE: duong-dan/ten-file.ext ===',
+    '<nội dung bản mới nhất đã chốt>',
+    '=== END FILE ===',
+  ].join('\n');
+
   if (mode === 'mcp') {
     return [
       `Tôi muốn chuyển dự án đang làm này vào NuaXospt (${targetNote}).`,
-      `Hãy dùng công cụ nuaxospt, gọi \`import_session\` với nguyên tắc CHẮT LỌC TINH GỌN:`,
-      targetProject ? `- target_project: "${targetProject.id}"` : `- name: ${newName ? `"${newName}"` : '"<tên dự án ngắn gọn>"'}`,
-      '- goal: mục tiêu chính; workdir: thư mục làm việc trên máy (nếu đã biết);',
-      '- done: những gì đã xong; inProgress: việc đang làm dở; nextSteps: các bước tiếp theo theo thứ tự;',
-      '- decisions: quyết định đã chốt; triedFailed: tóm tắt ngắn các cách thử bị lỗi để tránh lặp lại;',
-      '- extracted_files: CHỈ LẤY NHỮNG FILE QUAN TRỌNG VÀ ĐANG DÙNG THỰC TẾ (mã nguồn chính, kịch bản chốt, prompt chuẩn, phụ đề, cấu hình). Nếu 1 file đã sửa qua nhiều lần (5–10 bản), TUYỆT ĐỐI CHỈ LẤY DUY NHẤT 1 PHIÊN BẢN MỚI NHẤT ĐÃ CHỐT CUỐI CÙNG. KHÔNG lấy bản nháp cũ, file thừa hay đoạn code thử nghiệm bị lỗi.',
-      'Nếu có ảnh, video, âm thanh quan trọng cần tải tay từ bản online, chỉ liệt kê đúng những file bản chốt cuối cùng.',
+      'NGUYÊN TẮC CHẮT LỌC TINH GỌN:',
+      '- CHỈ LẤY NHỮNG FILE QUAN TRỌNG VÀ ĐANG DÙNG THỰC TẾ (mã nguồn chính, kịch bản chốt, prompt chuẩn, phụ đề, cấu hình). Nếu 1 file đã sửa qua nhiều lần (5–10 bản), TUYỆT ĐỐI CHỈ LẤY DUY NHẤT 1 PHIÊN BẢN MỚI NHẤT ĐÃ CHỐT CUỐI CÙNG. KHÔNG lấy bản nháp cũ, file thừa hay đoạn code thử nghiệm bị lỗi.',
+      '',
+      'CÁCH THỰC HIỆN (tự động chọn 1 trong 2, KHÔNG hỏi lại tôi):',
+      '1) NẾU phiên chat này ĐANG CÓ công cụ MCP `nuaxospt` (`import_session`): hãy gọi ngay `import_session` với:',
+      targetProject ? `   - target_project: "${targetProject.id}"` : `   - name: ${newName ? `"${newName}"` : '"<tên dự án ngắn gọn>"'}`,
+      workdir ? `   - workdir: "${workdir}"` : '   - goal, workdir (nếu biết), done, inProgress, nextSteps, decisions, triedFailed, extracted_files (chỉ bản mới nhất).',
+      '2) NẾU phiên chat này CHƯA KẾT NỐI `nuaxospt` (ví dụ đang mở trong Project / Cowork đám mây, bản Web online, hoặc chưa bật MCP): ĐỪNG báo lỗi và ĐỪNG hỏi lại — hãy XUẤT LUÔN NGAY LẬP TỨC nội dung dự án theo đúng mẫu chuẩn dưới đây để tôi dán vào NuaXospt:',
+      '',
+      pasteFormatBlock,
     ].join('\n');
   }
   return [
@@ -419,17 +436,7 @@ export function importChatPrompt({ mode = 'mcp', targetProject = null, newName =
     '',
     'Hãy trả lời theo đúng định dạng sau:',
     '',
-    HANDOFF_TEMPLATE.replace('<tên dự án>', newName || '<tên dự án ngắn gọn>'),
-    '## Thư mục làm việc',
-    '(đường dẫn trên máy nếu có, không thì để trống)',
-    '## File chốt cần tải tay từ bản online',
-    '(chỉ liệt kê tên các ảnh, video, âm thanh hoặc gói .zip QUAN TRỌNG & MỚI NHẤT cần giữ lại)',
-    '',
-    'Sau đó, chỉ với những file văn bản / code / kịch bản / prompt QUAN TRỌNG NHẤT (bản chốt mới nhất), xuất nguyên văn theo đúng cặp thẻ:',
-    '',
-    '=== FILE: duong-dan/ten-file.ext ===',
-    '<nội dung bản mới nhất đã chốt>',
-    '=== END FILE ===',
+    pasteFormatBlock,
   ].join('\n');
 }
 

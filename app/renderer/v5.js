@@ -891,29 +891,65 @@ async function importDialog(defaultTargetProjectId = null) {
 
     const ap = S.kinds[picked];
     if (hasWorkingBridge(picked)) {
-      const prompt = await safe(() => R.importChatPrompt({ mode: 'mcp', targetProjectId, newName: newName.value.trim(), copy: false }));
-      const fallbackPanel = await renderPasteAndFilesPanel(`${ap.label} (bản Web / Online)`, ap);
+      const fallbackPanel = await renderPasteAndFilesPanel(`${ap.label} (Project đám mây / Online)`, ap);
+      const statusNote = h('div', { class: 'auto-status hidden', style: 'margin-top:8px' });
+      const fallbackDetails = h('details', { style: 'margin-top:8px' },
+        h('summary', { class: 'small-text' }, h('b', { text: `📋 Hoặc dán câu trả lời của ${ap.label} / chọn thêm ảnh, video, gói .zip tải về (dùng khi chat ở Project/Cowork đám mây hoặc Web)` })),
+        h('div', { style: 'margin-top:8px' }, fallbackPanel));
+      const buildMcpPrompt = () => safe(() => R.importChatPrompt({
+        mode: 'mcp',
+        targetProjectId: targetSel.value || null,
+        newName: newName.value.trim(),
+        workdir: workdirInp.value.trim(),
+        copy: false,
+      }));
       fill(contentBox,
         h('div', { class: 'panel' },
           h('p', { class: 'small-text' },
-            `Mở cuộc trò chuyện đang làm dở trong app `, h('b', { text: ap.label }),
-            ` trên máy, rồi bấm nút dưới đây — AI sẽ tự gom mục tiêu, tiến độ `,
-            h('b', { text: 'VÀ chỉ chắt lọc các file bản chốt mới nhất' }),
-            ` ghi thẳng vào thư mục dự án:`),
+            `Mở cuộc trò chuyện đang làm dở trong `, h('b', { text: ap.label }),
+            ` rồi bấm nút dưới đây — nếu chat có MCP dự án sẽ tự lưu thẳng; nếu đang ở Project / Cowork đám mây chưa có MCP thì ${ap.label} sẽ tự xuất sẵn nội dung chuẩn để bạn dán ngay vào ô bên dưới:`),
           h('div', { class: 'row', style: 'margin:10px 0' },
-            h('button', { type: 'button', class: 'primary', onclick: async () => {
-              const r = await safe(() => R.sendImportPromptToApp({ appId: ap.id, text: prompt }));
+            h('button', { type: 'button', class: 'primary', onclick: async (ev) => {
+              const btn = ev.currentTarget;
+              btn.disabled = true;
+              const beforeIds = new Set(S.projects.map((p) => p.id));
+              const beforeUpdated = Object.fromEntries(S.projects.map((p) => [p.id, p.updatedAt]));
+              const freshPrompt = await buildMcpPrompt();
+              const r = await safe(() => R.sendImportPromptToApp({ appId: ap.id, text: freshPrompt }));
+              btn.disabled = false;
+              fallbackDetails.open = true;
+              statusNote.classList.remove('hidden');
               if (r?.ok) {
-                toast(`Đã gửi lệnh chắt lọc dự án & file sang ${ap.label}. Đợi vài giây dự án sẽ tự hiện!`);
-                closeModal();
-              } else if (r) {
-                toast(r.error || `Đã sao chép câu lệnh — hãy bấm Cmd+V vào ${ap.label}.`, true);
+                fill(statusNote, h('p', { class: 'small-text', text: `⏳ Đã gửi sang ${ap.label}! Nếu phiên chat có MCP nuaxospt, dự án sẽ tự mở ngay khi AI xử lý xong. Nếu là chat Project/Cowork đám mây không có MCP, ${ap.label} sẽ trả lời sẵn bản chắt lọc — bạn chỉ cần copy dán vào ô bên dưới.` }));
+              } else {
+                fill(statusNote, h('p', { class: 'small-text', text: `📋 Đã chép sẵn câu lệnh vào bộ nhớ tạm — hãy mở ${ap.label} dán (Cmd+V) và gửi.` }));
+              }
+              // Theo dõi tự động 90 giây: nếu AI gọi import_session qua MCP thì tự mở thẳng dự án vừa nhập!
+              const t0 = Date.now();
+              while (modal.open && Date.now() - t0 < 90_000) {
+                await new Promise((res) => setTimeout(res, 2500));
+                const st = await R.state().catch(() => null);
+                if (!st || !modal.open) break;
+                const created = st.projects.find((p) => !beforeIds.has(p.id));
+                const updatedTarget = targetSel.value ? st.projects.find((p) => p.id === targetSel.value && p.updatedAt !== beforeUpdated[p.id]) : null;
+                const hit = created || updatedTarget;
+                if (hit) {
+                  S = st;
+                  toast(`✓ Đã tự hút dự án "${hit.name}" thành công!`);
+                  closeModal();
+                  go({ name: 'project', id: hit.id, tab: 'overview' });
+                  break;
+                }
               }
             } }, `🚀 Hút dự án & file chốt từ ${ap.label}`),
-            h('button', { type: 'button', class: 'small', onclick: () => R.copy(prompt || '').then(() => toast('Đã sao chép câu lệnh để bạn tự dán Cmd+V')) }, '📋 Sao chép để tự dán')),
-          h('details', { style: 'margin-top:8px' },
-            h('summary', { class: 'small-text' }, h('b', { text: `🌐 Dự án cũ đang nằm trên ${ap.label} bản Online / có kèm ảnh, video, gói .zip tải về? Bấm vào đây` })),
-            h('div', { style: 'margin-top:8px' }, fallbackPanel))));
+            h('button', { type: 'button', class: 'small', onclick: async () => {
+              const freshPrompt = await buildMcpPrompt();
+              await R.copy(freshPrompt || '');
+              fallbackDetails.open = true;
+              toast('Đã sao chép câu lệnh để bạn tự dán Cmd+V');
+            } }, '📋 Sao chép để tự dán')),
+          statusNote,
+          fallbackDetails));
     } else {
       fill(contentBox, await renderPasteAndFilesPanel(ap?.label || picked, ap));
     }

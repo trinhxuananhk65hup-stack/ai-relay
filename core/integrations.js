@@ -78,7 +78,7 @@ function findClaudeCli() {
   return null;
 }
 
-export function installClaudeCode(launch, { useCli = true } = {}) {
+export function installClaudeCode(launch, { useCli = !process.env.AI_RELAY_USER_HOME } = {}) {
   const cli = useCli ? findClaudeCli() : null;
   if (cli) {
     try {
@@ -282,4 +282,34 @@ export function install(kind, launch, apps = null) {
     return installJsonMcp(ap.mcpConfigPath, launch, { key: ap.mcpKey || 'mcpServers', label: ap.label });
   }
   throw new Error(`App "${ap?.label || kind}" chưa khai báo đường dẫn file cấu hình MCP. Hãy mở Sửa app AI để điền đường dẫn file JSON, hoặc sao chép cấu hình MCP chuẩn.`);
+}
+
+/**
+ * Tự động sửa lại đường dẫn cầu nối MCP đã cài nếu trước đó người dùng cài từ bản chạy thử / mã nguồn
+ * rồi chuyển sang mở bản chính thức trong /Applications/NuaXospt.app.
+ */
+export function repairInstalledBridges(launch, apps = null) {
+  const repaired = [];
+  const checkJson = (kind, file, key = 'mcpServers') => {
+    try {
+      if (!file || !fs.existsSync(file)) return;
+      const cur = readJson(file)?.[key]?.[SERVER_NAME];
+      if (!cur) return;
+      if (cur.command !== launch.command || JSON.stringify(cur.args || []) !== JSON.stringify(launch.args || [])) {
+        install(kind, launch, apps);
+        repaired.push(kind);
+      }
+    } catch { /* bỏ qua file lỗi */ }
+  };
+  checkJson('claude-desktop', claudeDesktopConfigPath());
+  checkJson('claude-code', claudeCodeConfigPath());
+  checkJson('cursor', cursorConfigPath());
+  checkJson('antigravity', antigravityConfigPath());
+  if (apps) {
+    for (const ap of Object.values(apps)) {
+      if (['claude-desktop', 'claude-code', 'codex', 'cursor', 'antigravity'].includes(ap.id)) continue;
+      if (ap.mcpConfigPath) checkJson(ap.id, resolveConfigPath(ap.mcpConfigPath), ap.mcpKey || 'mcpServers');
+    }
+  }
+  return repaired;
 }

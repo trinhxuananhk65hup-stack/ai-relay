@@ -64,10 +64,10 @@ test('stripCodexBlock xoá cả bảng con', () => {
 test('cầu nối MCP tổng quát: thêm AI bất kỳ với đường dẫn JSON và key tuỳ chọn, cài 1 bấm', async () => {
   const store = await import('../core/store.js');
   const custom = store.saveApp(null, {
-    label: 'Zed AI',
-    appName: 'Zed',
+    label: 'Custom MCP IDE',
+    appName: 'CustomIDE',
     bridge: 'mcp',
-    mcpConfigPath: '~/.config/zed/settings.json',
+    mcpConfigPath: '~/.config/custom-mcp-ide/settings.json',
     mcpKey: 'context_servers',
   });
   const apps = store.listApps();
@@ -90,6 +90,14 @@ test('cầu nối MCP tổng quát: thêm AI bất kỳ với đường dẫn JS
   assert.equal(store.setAccountTokenState(acc.id, 'near').nearLimit, true);
   assert.equal(store.setAccountTokenState(acc.id, 'exhausted').tokenState, 'exhausted');
   assert.equal(store.setAccountTokenState(acc.id, 'ready').nearLimit, false);
+
+  // Tự chữa đường dẫn cầu nối MCP khi chuyển từ bản dev sang bản /Applications/NuaXospt.app
+  const prodLaunch = { command: '/Applications/NuaXospt.app/Contents/MacOS/NuaXospt', args: ['/Applications/NuaXospt.app/Contents/Resources/app/mcp/server.js'], env: { ELECTRON_RUN_AS_NODE: '1', AI_RELAY_MCP: '1' } };
+  const repaired = integ.repairInstalledBridges(prodLaunch, store.listApps());
+  assert.ok(repaired.includes(custom.id));
+  const healed = JSON.parse(fs.readFileSync(after[custom.id].file, 'utf8'));
+  assert.equal(healed.context_servers.nuaxospt.command, prodLaunch.command);
+
   store.removeAccount(acc.id);
   store.resetApp(custom.id);
 });
