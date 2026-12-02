@@ -1,5 +1,5 @@
 // Tiến trình chính của app NuaXospt (Electron).
-import { app, BrowserWindow, ipcMain, clipboard, shell, dialog, Notification, systemPreferences, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, clipboard, shell, dialog, Notification, systemPreferences, nativeImage, powerMonitor } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -1280,18 +1280,25 @@ function tick() {
   if (winAlive() && !win.webContents.isDestroyed()) win.webContents.send('relay:changed');
 }
 
-// Sao lưu tự động: luôn ghi mốc lịch sử trên máy; đẩy lên các nơi lưu trữ theo chu kỳ đã chọn.
+// Sao lưu tự động: luôn ghi mốc lịch sử trên máy; đẩy lên các nơi lưu trữ theo chu kỳ đã chọn (và tự đẩy bù nếu lần trước mất mạng tạm thời).
 let backupRunning = false;
+let lastWakeAt = 0;
 async function autoBackup() {
   if (backupRunning) return;
+  if (Date.now() - lastWakeAt < 12_000) return; // Chờ Wi-Fi kết nối lại sau khi mở nắp máy Mac
   const b = backup.backupSettings();
   if (!b.auto) return;
-  const due = !b.lastBackupAt || Date.now() - Date.parse(b.lastBackupAt) >= b.intervalMin * 60_000;
-  if (!due || !(await backup.isDirty())) return;
+  const retryPending = (b.lastResults || []).some((x) => !x.ok && !x.diverged);
+  const minWaitMs = (retryPending ? 2 : b.intervalMin) * 60_000;
+  const due = !b.lastBackupAt || Date.now() - Date.parse(b.lastBackupAt) >= minWaitMs;
+  if (!due) return;
+  if (!retryPending && !(await backup.isDirty())) return;
   backupRunning = true;
   try {
-    const r = await backup.backupNow({ reason: 'Tự động' });
-    if (r.results.some((x) => !x.ok)) notify(`backup-fail-${store.today()}`, 'Sao lưu chưa thành công', r.results.filter((x) => !x.ok).map((x) => x.error).join('; ').slice(0, 200));
+    const r = await backup.backupNow({ reason: retryPending ? 'Tự động đẩy bù khi có mạng' : 'Tự động' });
+    const hardFails = r.results.filter((x) => !x.ok && !x.transient);
+    if (hardFails.length) notify(`backup-fail-${store.today()}`, 'Sao lưu chưa thành công', hardFails.map((x) => x.error).join('; ').slice(0, 200));
+    changed();
   } finally {
     backupRunning = false;
   }
@@ -1351,6 +1358,10 @@ if (!app.requestSingleInstanceLock()) {
       decrypt: (b) => safeStorage.decryptString(b),
     });
     createWindow();
+    powerMonitor.on('resume', () => {
+      lastWakeAt = Date.now();
+      setTimeout(() => autoBackup().catch(() => {}), 15_000);
+    });
     setTimeout(tick, 3000);
     setInterval(tick, 120_000);
     setInterval(() => {

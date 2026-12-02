@@ -40,6 +40,11 @@ function friendlyGitError(raw, fallback) {
     err.diverged = true;
     return err;
   }
+  if (/Could not resolve host|Failed to connect|Network is unreachable|Connection timed out|Operation timed out|TLS|SSL_ERROR/i.test(s)) {
+    const err = new Error('Chưa kết nối được Internet lúc sao lưu (máy vừa mở nắp hoặc Wi-Fi đang kết nối lại). Đã lưu an toàn trên máy và sẽ tự đẩy bù lên GitHub khi có mạng.');
+    err.transient = true;
+    return err;
+  }
   if (/Repository not found/i.test(s)) return new Error('Không tìm thấy repo này trên GitHub/GitLab (hãy kiểm tra lại đường dẫn hoặc tạo repo trước).');
   if (/Authentication failed|Permission to .* denied|could not read Username/i.test(s)) return new Error('Chưa đăng nhập Git trên máy hoặc tài khoản Git chưa có quyền ghi vào repo này.');
   return new Error(s.split('\n').filter((l) => !/^hint:/i.test(l.trim())).slice(-3).join(' ') || fallback);
@@ -183,7 +188,7 @@ export async function backupNow({ message = null, reason = 'Bấm tay' } = {}) {
         results.push({ id: t.id, ok: true });
       }
     } catch (e) {
-      results.push({ id: t.id, ok: false, error: e.message, diverged: !!e.diverged });
+      results.push({ id: t.id, ok: false, error: e.message, diverged: !!e.diverged, transient: !!e.transient });
     }
   }
   const at = new Date().toISOString();
