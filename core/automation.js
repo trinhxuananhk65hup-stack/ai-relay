@@ -269,9 +269,15 @@ export async function pasteIntoApp(target, { newChat = false, send = true, expec
   };
 
   let p = prof;
+  if (!p.appName && !newChat) {
+    return { ok: false, webManual: true, error: `Đã chép sẵn câu lệnh! Hãy mở tab trình duyệt đang làm dở của ${p.label} và bấm Cmd+V rồi Enter.` };
+  }
   let r = await attempt(p, false, true);
   if (!r.ok && !r.needPermission && !r.verdict && p.appName && p.url && APP_MISSING.test(r.error || '')) {
-    p = { ...prof, appName: '' }; // không có app trên máy: dùng bản web
+    if (!newChat) {
+      return { ok: false, webManual: true, error: `Đã chép sẵn câu lệnh! Không thấy app ${p.appName} trên Mac — hãy mở tab trình duyệt đang làm dở của ${p.label} và bấm Cmd+V rồi Enter.` };
+    }
+    p = { ...prof, appName: '' }; // mở mới: không có app trên máy thì mở bản web
     r = await attempt(p, false, true);
     if (r.ok) r.via = 'web';
   }
